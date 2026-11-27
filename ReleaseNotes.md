@@ -25,7 +25,10 @@
    being sailed to shows its figures from the boat
  + Webapp: START page timer and line controls behind ☰ buttons, hidden by default, so the
    time to start, the line drawing and TTL/TTB/DTL fit the window
- + Webapp: Dark, Light and Night themes, or Auto, following `environment.mode`
+ + Webapp: Dark, Light and Night themes, or Auto, following `environment.mode`; see the
+   [theme examples](https://github.com/gregw/signalk-racer/wiki/Webapp#theme-examples)
+ + Webapp: COURSE page heading, wind and current bar and totals packed closer, leaving more
+   room for the legs
  + Webapp: the current as a blue arrow below the wind on the line view
  + Webapp: time to burn (TTB) on the START page
  + Fixed the line bias and next leg TWA not being published in a northerly
