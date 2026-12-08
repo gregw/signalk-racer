@@ -7,7 +7,7 @@
     <title>SignalK Racer Lay Lines</title>
     <link rel="stylesheet" href="racer-theme.css">
     <script src="racer-theme.js"></script>
-    <script src="racer-fullscreen.js"></script>
+    <script src="racer-shell.js"></script>
     <style>
         body {
             font-family: sans-serif;
@@ -98,6 +98,8 @@
     // The track is kept in the browser, so it survives a reload of the page but only
     // covers the time the page has been open. Reloading twice within 10s clears it.
     function loadTrack() {
+        // Opened on its own, the page is moving into the shell: not a load to count.
+        if (window.RacerShell && window.RacerShell.leaving) return [];
         try {
             // The times of the last loads: the page opened, then reloaded twice, within 10s.
             const now = Date.now();
