@@ -32,7 +32,9 @@
  + Webapp: the current as a blue arrow below the wind on the line view
  + Webapp: time to burn (TTB) on the START page
  + Webapp: a full screen button at the top right of every page, for a tablet with the
-   browser's location and tab bars taking height
+   browser's location and tab bars taking height. It stays full screen from page to page:
+   each page is shown inside the menu page (`index.html#start`), and a page opened on its own
+   moves there
  + Webapp: START and LAY LINES page labels in initials (TTS for the time to start), above each
    value in portrait and beside it in landscape, leaving the drawing more height
  + Webapp: START page TTL, TTB and DTL across the full width in portrait

@@ -7,7 +7,7 @@
     <title>SignalK Racer</title>
     <link rel="stylesheet" href="racer-theme.css">
     <script src="racer-theme.js"></script>
-    <script src="racer-fullscreen.js"></script>
+    <script src="racer-shell.js"></script>
     <style>
         body {
             font-family: sans-serif;
@@ -55,6 +55,10 @@
         .themes .label { color: var(--muted); margin-right: 0.3em; }
         .themes button { font-size: 1em; padding: 0.35em 0.7em; border-radius: 6px; cursor: pointer;
                          background: var(--control); color: var(--fg); border: 1px solid var(--input-border); }
+        /* A page shown in the shell: the iframe fills the window, over the menu. */
+        #page { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; background: var(--bg); }
+        body.framed { overflow: hidden; }
+        body.framed > :not(#page) { visibility: hidden; }
         .themes button[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
     </style>
 </head>
@@ -79,6 +83,9 @@
 </div>
 
 <div id="version">signalk-racer</div>
+
+<!-- Each page is shown here, named in the hash, so full screen holds from page to page. -->
+<iframe id="page" title="Racer page" hidden></iframe>
 
 <script>
     // The theme buttons show the choice, and set it for every page.
