@@ -7,6 +7,7 @@
     <title>SignalK Racer VMG</title>
     <link rel="stylesheet" href="racer-theme.css">
     <script src="racer-theme.js"></script>
+    <script src="racer-fullscreen.js"></script>
     <style>
         body {
             font-family: sans-serif;
@@ -91,14 +92,13 @@
         .adjust { display: flex; gap: 0.3em; justify-content: center; margin-top: 0.4em; }
 
         #status { margin-top: 0.8em; font-size: 0.85em; color: var(--ok); text-align: center; min-height: 1.2em; }
-        .note { font-size: 0.75em; color: var(--faint); margin-top: 0.8em; line-height: 1.4; }
     </style>
 </head>
 <body>
 
 <h1>
     <span>VMG detail</span>
-    <span style="font-size:0.7em"><a href="start.html">Start</a> &middot; <a href="laylines.html">Lay lines</a> &middot; <a href="course.html">Course</a> &middot; <a href="index.html">Racer</a></span>
+    <span style="font-size:0.7em"><a href="index.html">Racer</a> : <a href="start.html">Start</a> &middot; <a href="laylines.html">Lay lines</a> &middot; <a href="course.html">Course</a></span>
 </h1>
 
 <div class="cross">
@@ -107,16 +107,6 @@
 
 <div id="status">Loading...</div>
 
-<div class="note">
-    Speeds in knots. <b>Polar ratio</b>: a sample's VMG over the polar VMG in that direction, for the
-    wind at the time. <b>Speed ratio</b>: the boat's speed over the polar speed at the angle sailed,
-    pooled across all directions. <b>Tuned performance factor</b>: the performance factor, blended
-    towards the pooled speed ratio and then the direction's own polar ratio as samples arrive. Best
-    VMG = polar VMG &times; tuned factor (or the sample percentile without a polar). The large number
-    is the effective VMG: the best of the best VMG, the VMG now, and the floor. The row forcing it is
-    highlighted in bold yellow, and the rows the best VMG comes from in yellow. Directions outlined in yellow are the legs
-    the time to line is built from.
-</div>
 
 <script>
     const KNOTS = 1 / 0.514444;

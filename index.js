@@ -339,6 +339,17 @@ module.exports = (app) => {
                         }
                     },
                     {
+                        "path": "navigation.racing.nextLegLength",
+                        "value": {
+                            "type": "number",
+                            "units": "m",
+                            "displayUnits": { "category": "length" },
+                            "description": "Length of the next leg of the course",
+                            "displayName": "Next Length",
+                            "shortName": "NextLEN",
+                        }
+                    },
+                    {
                         "path": "navigation.racing.nextLegTrueWindAngle",
                         "value": {
                             "type": "number",
@@ -1580,6 +1591,7 @@ module.exports = (app) => {
               activeRoute.nextLegHeading = null;
               sendDeltas([
                 {path: 'navigation.racing.nextLegHeading', value: null},
+                {path: 'navigation.racing.nextLegLength', value: null},
                 {path: 'navigation.racing.nextLegTrueWindAngle', value: null}
               ]);
               processPosition();
@@ -1621,12 +1633,16 @@ module.exports = (app) => {
                 const nextLegHeading = geolib.getRhumbLineBearing(
                     {latitude: fromLatitude, longitude: fromLongitude},
                     {latitude: toLatitude, longitude: toLongitude});
-                app.debug(`nextLegHeading: ${nextLegHeading}`);
+                const nextLegLength = geolib.getPreciseDistance(
+                    {latitude: fromLatitude, longitude: fromLongitude},
+                    {latitude: toLatitude, longitude: toLongitude}, 0.1);
+                app.debug(`nextLegHeading: ${nextLegHeading}, nextLegLength: ${nextLegLength}`);
 
                 activeRoute.nextLegHeading = nextLegHeading;
                 state.activeRoute = activeRoute;
                 sendDeltas([
                     {path: 'navigation.racing.nextLegHeading', value: toRadians(nextLegHeading)},
+                    {path: 'navigation.racing.nextLegLength', value: nextLegLength},
                     {path: 'navigation.racing.nextLegTrueWindAngle', value: null}
                 ]);
                 processWind();
@@ -1637,6 +1653,7 @@ module.exports = (app) => {
             state.activeRoute = null;
             sendDeltas([
                 {path: 'navigation.racing.nextLegHeading', value: null},
+                {path: 'navigation.racing.nextLegLength', value: null},
                 {path: 'navigation.racing.nextLegTrueWindAngle', value: null}
             ]);
             processPosition(null);
@@ -2128,6 +2145,7 @@ module.exports = (app) => {
                         // sailed to: they should match that leg's row.
                         nextLeg: {
                             heading: selfNumber('navigation.racing.nextLegHeading'),
+                            length: selfNumber('navigation.racing.nextLegLength'),
                             twa: selfNumber('navigation.racing.nextLegTrueWindAngle'),
                         },
                         route: null,

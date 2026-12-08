@@ -31,6 +31,18 @@
    room for the legs
  + Webapp: the current as a blue arrow below the wind on the line view
  + Webapp: time to burn (TTB) on the START page
+ + Webapp: a full screen button at the top right of every page, for a tablet with the
+   browser's location and tab bars taking height
+ + Webapp: START and LAY LINES page labels in initials (TTS for the time to start), above each
+   value in portrait and beside it in landscape, leaving the drawing more height
+ + Webapp: START page TTL, TTB and DTL across the full width in portrait
+ + Webapp: START page messages over the drawing; with the controls hidden only problems show,
+   and a timer or line command refused (not logged in with write access), failed or unanswered
+   is reported
+ + Webapp: menu page fits the window, with a DOCUMENTATION button to the wiki
+ + Webapp: COURSE page Current and Next BTW, DTW and TWA below the table; the COURSE and VMG
+   page notes moved to the wiki
+ + New path: `navigation.racing.nextLegLength`
  + Fixed the line bias and next leg TWA not being published in a northerly
  + Fixed the next leg not following the active route on servers using only the v2 Course API
 

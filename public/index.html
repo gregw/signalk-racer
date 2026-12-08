@@ -7,22 +7,36 @@
     <title>SignalK Racer</title>
     <link rel="stylesheet" href="racer-theme.css">
     <script src="racer-theme.js"></script>
+    <script src="racer-fullscreen.js"></script>
     <style>
         body {
             font-family: sans-serif;
             /* Everything is sized in em from here, so the page scales with its width:
                about 19px on a phone, 32px at 1000px, up to 48px on a large screen. */
             font-size: clamp(18px, 12px + 2vw, 48px);
-            margin: 1em auto;
-            padding: 0 16px;
             max-width: 900px;
             text-align: center;
+            /* One window high: the pages' buttons fill the space between the title and the
+               documentation, themes and version; it scrolls only when there is not room. */
+            box-sizing: border-box;
+            min-height: 100vh; min-height: 100dvh;
+            margin: 0 auto;
+            padding: 0.5em 16px;
+            display: flex; flex-direction: column;
         }
-        h1 { font-size: 1.2em; margin: 0.5em 0 1em; }
-        .menu { display: flex; flex-direction: column; gap: 0.6em; }
+        body > * { flex: none; }
+        h1 { font-size: 1.2em; margin: 0 0 0.6em; }
+        /* The pages one above the other in portrait, two by two in landscape, then the
+           documentation across the width below them. In landscape the type is sized by the
+           height too, so the page fits a phone on its side. */
+        .menu { flex: 1 1 auto; display: grid; grid-template-columns: 1fr; grid-template-rows: repeat(4, 1fr) auto; gap: 0.6em; }
+        @media (orientation: landscape) {
+            body { font-size: clamp(14px, min(12px + 2vw, 4.1vh), 48px); }
+            .menu { grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr auto; }
+        }
         .menu a {
-            display: block;
-            padding: 0.7em 0.5em;
+            display: flex; flex-direction: column; justify-content: center;
+            padding: 0.5em;
             border-radius: 8px;
             background: var(--accent);
             color: var(--on-accent);
@@ -32,8 +46,10 @@
             letter-spacing: 0.05em;
         }
         .menu a:hover, .menu a:focus { background: var(--accent2); }
+        /* The documentation is set apart from the pages of the webapp. */
+        .menu a.docs { grid-column: 1 / -1; margin-top: 0.3em; background: var(--neutral); }
         .menu small { display: block; font-weight: normal; font-size: 0.5em; opacity: 0.8; letter-spacing: 0; margin-top: 0.2em; }
-        #version { margin-top: 1.5em; font-size: 0.6em; color: var(--faint); }
+        #version { margin: 0.8em 0 0.3em; font-size: 0.6em; color: var(--faint); }
         /* The theme for the whole webapp. */
         .themes { margin-top: 1.2em; display: flex; justify-content: center; align-items: center; gap: 0.4em; flex-wrap: wrap; font-size: 0.75em; }
         .themes .label { color: var(--muted); margin-right: 0.3em; }
@@ -51,6 +67,7 @@
     <a href="start.html">START<small>Start line, timer and approach</small></a>
     <a href="laylines.html">LAY LINES<small>The waypoint ahead, its lay lines and the approach to it</small></a>
     <a href="vmg.html">VMG<small>Best and effective VMGs, polars and adjustments</small></a>
+    <a class="docs" href="https://github.com/gregw/signalk-racer/wiki" target="_blank" rel="noopener">DOCUMENTATION<small>The wiki: every page explained (needs internet)</small></a>
 </div>
 
 <div class="themes" id="themes">

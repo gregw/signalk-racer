@@ -7,6 +7,7 @@
     <title>SignalK Racer Start</title>
     <link rel="stylesheet" href="racer-theme.css">
     <script src="racer-theme.js"></script>
+    <script src="racer-fullscreen.js"></script>
     <style>
 
         .button-timer-command { background-color: var(--accent); color: var(--on-accent); font-size: 1em; font-weight: bold; }
@@ -35,7 +36,11 @@
         .nav b { font-size: 1.2em; }
 
         /* Time and distance to the line, either side below the drawing. */
-        .line-stats { display: flex; justify-content: center; align-items: center; gap: min(1.2em, 3vw); }
+        .line-stats { width: 100%; display: flex; justify-content: center; align-items: center; gap: min(1.2em, 3vw); }
+        /* In portrait, the full width, the values sized to fill it by fitLineStats(). */
+        @media (orientation: portrait) {
+            .line-stats { width: 100%; justify-content: space-between; align-items: flex-end; gap: 0.4em; }
+        }
 
         /* Seven buttons across: on a narrow screen they shrink to fit rather than overflow. */
         .adjust-grid {
@@ -54,11 +59,16 @@
             padding: 0.3em;
         }
 
+        /* Messages over the top of the drawing, so they never take height from it. With the
+           controls hidden, only the problems: disconnected, not connected, or a failure. */
+        .viz { position: relative; }
         #status {
-            margin-top: 1em;
-            font-size: 1em;
-            color: var(--ok);
+            position: absolute; top: 0; left: 0; right: 0; z-index: 1; pointer-events: none;
+            font-size: 0.6em; color: var(--ok); text-shadow: 0 0 3px var(--bg), 0 0 3px var(--bg);
         }
+        #status:empty { display: none; }
+        #status.problem { color: var(--error); }
+        body.hide-timerControls.hide-lineControls #status:not(.problem) { display: none; }
 
         .port-set    { background-color: var(--port); color: var(--on-light); font-size: 1em;}
         .port-move   { background-color: var(--port-strong); color: var(--on-accent); }
@@ -84,8 +94,13 @@
         .viz { width: 100%; }
         #lineSvg { display: block; width: 100%; height: min(520px, max(260px, 65vw)); }
 
-        .cross-stat { line-height: 1; }
-        .cross-stat-label { font-size: 0.65em; color: var(--muted); }
+        /* Each value with its label in initials: above it and left justified in portrait,
+           left of it and top justified in landscape. */
+        .cross-stat { line-height: 1; display: flex; flex-direction: column; align-items: flex-start; gap: 0.1em; }
+        .cross-stat-label { font-size: 0.65em; color: var(--muted); text-align: left; }
+        @media (orientation: landscape) {
+            .cross-stat { flex-direction: row; gap: 0.3em; }
+        }
         /* Large, but three abreast never wider than a phone allows. */
         .cross-stat-value { font-size: min(3em, 7.5vw); font-weight: bold; font-family: monospace; white-space: nowrap; }
         #timeToStart {
@@ -114,7 +129,6 @@
             display: flex; flex-direction: column;
         }
         body.hide-timerControls.hide-lineControls > * { flex: none; }
-        body.hide-timerControls.hide-lineControls #status { order: 1; margin-top: 0.2em; font-size: 0.6em; }
         body.hide-timerControls.hide-lineControls #pluginVersion { display: none; }
         body.hide-timerControls.hide-lineControls .viz-row { order: 2; flex: 1 1 0; min-height: 0; }
         body.hide-timerControls.hide-lineControls .viz {
@@ -136,7 +150,7 @@
 
 <div class="nav">
     <b>Start</b>
-    <span><a href="vmg.html">VMG</a> &middot; <a href="laylines.html">Lay lines</a> &middot; <a href="course.html">Course</a> &middot; <a href="index.html">Racer</a></span>
+    <span><a href="index.html">Racer</a> : <a href="vmg.html">VMG</a> &middot; <a href="laylines.html">Lay lines</a> &middot; <a href="course.html">Course</a></span>
 </div>
 
 <script src="racer-draw.js"></script>
@@ -146,16 +160,77 @@
     let statusTimer;
     let startTime;
 
-    function updateStatus(message) {
+    // Kinds of message: a connection problem stays until replaced (the retries repeat the
+    // disconnected message, and the next connect replaces it); a problem clears after 30s;
+    // anything else after 10s. Only problems show while the controls are hidden.
+    function updateStatus(message, kind) {
         const status = document.getElementById('status');
         if (!status) return;
+        if (kind === undefined)
+            kind = /^(Disconnected|WebSocket)/.test(message) ? 'connection'
+                : message.startsWith('Failed') ? 'problem' : null;
         status.textContent = message;
+        status.classList.toggle('problem', !!kind);
         if (statusTimer) clearTimeout(statusTimer);
-        statusTimer = setTimeout(() => {
-            if (status.textContent === message) {
-                status.textContent = '-';
-            }
-        }, 10000);
+        statusTimer = kind === 'connection' ? null : setTimeout(() => {
+            if (status.textContent === message) status.textContent = '';
+        }, kind ? 30000 : 10000);
+    }
+
+    // A PUT over the WebSocket, with a requestId so the server's reply is matched to it: a
+    // refusal (not logged in with write access), a failure, or no reply within 5s is shown.
+    const PUT_TIMEOUT = 5000;
+    const pendingPuts = new Map();
+    let putCount = 0;
+    function sendPut(path, value, label) {
+        if (!socket || socket.readyState !== WebSocket.OPEN) {
+            updateStatus('WebSocket not connected.');
+            return;
+        }
+        const requestId = `racer-${Date.now()}-${++putCount}`;
+        const timer = setTimeout(() => {
+            pendingPuts.delete(requestId);
+            updateStatus(`${label}: no reply from server`, 'problem');
+        }, PUT_TIMEOUT);
+        pendingPuts.set(requestId, {label, timer});
+        socket.send(JSON.stringify({context: 'vessels.self', requestId, put: {path, value}}));
+        updateStatus(`${label}...`);
+    }
+
+    // The server's reply to a PUT: PENDING while a handler works on it, then COMPLETED.
+    function putReply(reply) {
+        const put = pendingPuts.get(reply.requestId);
+        if (!put || reply.state === 'PENDING') return;
+        clearTimeout(put.timer);
+        pendingPuts.delete(reply.requestId);
+        const code = reply.statusCode;
+        if (code === 401 || code === 403)
+            updateStatus(`Not logged in: ${put.label} refused. Log in to Signal K with write access, then reload.`, 'problem');
+        else if (code >= 300)
+            updateStatus(`${put.label} failed: ${reply.message || 'status ' + code}`, 'problem');
+        else
+            updateStatus(`${put.label}: done`);
+    }
+
+    // Whether this browser may change the timer and the line: without security, anyone; with
+    // it, a login with write access. Checked when the page opens and the controls are shown.
+    let canWrite = null;
+    function checkLogin() {
+        fetch(window.location.origin + '/skServer/loginStatus', {credentials: 'same-origin'})
+            .then(res => res.ok ? res.json() : null)
+            .then(login => {
+                if (!login) return;
+                canWrite = !login.authenticationRequired
+                    || (login.status === 'loggedIn' && login.userLevel !== 'readonly');
+                warnLogin();
+            })
+            .catch(() => { /* unknown: the replies will tell */ });
+    }
+    function warnLogin() {
+        const shown = !document.body.classList.contains('hide-timerControls')
+            || !document.body.classList.contains('hide-lineControls');
+        if (canWrite === false && shown)
+            updateStatus('Not logged in: the controls need a Signal K login with write access.', 'problem');
     }
 
     function toRadians(degrees) {
@@ -260,7 +335,41 @@
             // Negative is over the line, the one case worth catching at a glance.
             dtl.style.color = value != null && value < 0 ? 'var(--warn)' : '';
         }
+        fitLineStats();
     }
+
+    // TTL, TTB and DTL as large as the row allows: in portrait the full width, up to 3em, in
+    // landscape up to their CSS size. Sized for the widest usual values, so the size holds as
+    // they change: it only shrinks further for a value wider still (a TTL over 99 minutes).
+    const LINE_STATS_WIDEST = {timeToLine: '00:00', timeToBurn: '-00:00', distanceToLine: '-000m'};
+    let lineStatsFit = null;
+    function fitLineStats(force) {
+        const row = document.querySelector('.line-stats');
+        if (!row) return;
+        const values = [...row.querySelectorAll('.cross-stat-value')];
+        const portrait = window.matchMedia('(orientation: portrait)').matches;
+        const lengths = values.map(v => Math.max(v.textContent.length, (LINE_STATS_WIDEST[v.id] || '').length));
+        const key = portrait + ':' + lengths.join();
+        if (!force && key === lineStatsFit) return;
+        lineStatsFit = key;
+        values.forEach(v => { v.style.fontSize = ''; });
+        const css = parseFloat(getComputedStyle(values[0]).fontSize);
+        const max = portrait ? 3 * parseFloat(getComputedStyle(document.body).fontSize) : css;
+        // Measure with each value at its widest, then put the values back.
+        const shown = values.map(v => v.textContent);
+        values.forEach((v, i) => { v.textContent = shown[i].length >= lengths[i] ? shown[i] : LINE_STATS_WIDEST[v.id]; });
+        // Only the values scale: the burger, the gaps and, in landscape, the labels beside the
+        // values keep their width.
+        const width = values.reduce((w, v) => w + v.getBoundingClientRect().width, 0);
+        const all = [...row.children].reduce((w, c) => w + c.getBoundingClientRect().width, 0);
+        const gap = parseFloat(getComputedStyle(row).columnGap) || 0;
+        const fixed = all - width + gap * (row.children.length - 1);
+        values.forEach((v, i) => { v.textContent = shown[i]; });
+        const fit = css * (row.clientWidth - fixed) / width;
+        values.forEach(v => { v.style.fontSize = Math.floor(Math.min(max, fit)) + 'px'; });
+    }
+    window.addEventListener('resize', () => fitLineStats(true));
+    window.addEventListener('load', () => fitLineStats(true));
 
     function connectWebSocket() {
         const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -292,12 +401,15 @@
 
         socket.onerror = (err) => updateStatus('WebSocket error: ' + err.message);
         socket.onclose = () => {
+            pendingPuts.forEach(put => clearTimeout(put.timer));
+            pendingPuts.clear();
             updateStatus('Disconnected. Retrying in 5s...');
             setTimeout(connectWebSocket, 5000);
         };
 
         socket.onmessage = (event) => {
             const data = JSON.parse(event.data);
+            if (data.requestId) putReply(data);
             if (data.updates) {
                 data.updates.forEach(update => {
                     if (update.values) {
@@ -453,38 +565,15 @@
         };
     }
 
+    const END_NAME = {port: 'port', stb: 'starboard'};
+
     function sendSetStartLine(end) {
-        if (!socket || socket.readyState !== WebSocket.OPEN) {
-            updateStatus('WebSocket not connected.');
-            return;
-        }
-        let message = JSON.stringify({
-            context: 'vessels.self',
-            put: {
-                path: 'navigation.racing.setStartLine',
-                value: { end, position : 'bow'}
-            }
-        });
-        console.log("sendSetStartLine: " + message);
-        socket.send(message);
-        updateStatus(`Sent request to set ${end}`);
+        sendPut('navigation.racing.setStartLine', {end, position: 'bow'}, `Set ${END_NAME[end]} end`);
     }
 
     function sendAdjustStartLine(end, delta, rotate) {
-        if (!socket || socket.readyState !== WebSocket.OPEN) {
-            updateStatus('WebSocket not connected.');
-            return;
-        }
-        const message = JSON.stringify({
-            context: 'vessels.self',
-            put: {
-                path: 'navigation.racing.setStartLine',
-                value: { end, delta, rotate : rotate ? toRadians(rotate) : null }
-            }
-        });
-        console.log("sendAdjustStartLine: " + message);
-        socket.send(message);
-        updateStatus(`Sent ${delta}m ${rotate}° request for ${end}`);
+        sendPut('navigation.racing.setStartLine', {end, delta, rotate: rotate ? toRadians(rotate) : null},
+            rotate ? `Rotate ${END_NAME[end]} end` : `Move ${END_NAME[end]} end ${delta > 0 ? '+' : ''}${delta}m`);
     }
 
     // The racing paths are subscribed with policy "instant", so they only arrive when
@@ -568,18 +657,7 @@
     }
 
     function sendSwapStartLine() {
-        if (!socket || socket.readyState !== WebSocket.OPEN) {
-            updateStatus('WebSocket not connected.');
-            return;
-        }
-        socket.send(JSON.stringify({
-            context: 'vessels.self',
-            put: {
-                path: 'navigation.racing.swapStartLine',
-                value: {}
-            }
-        }));
-        updateStatus('Sent request to swap the line ends');
+        sendPut('navigation.racing.swapStartLine', {}, 'Swap line ends');
     }
 
     // Select value standing for "no line": the line is deactivated, not a line named this.
@@ -712,21 +790,9 @@
     }
 
     function adjustStartTime(deltaSeconds) {
-        if (!socket || socket.readyState !== WebSocket.OPEN) {
-            updateStatus('WebSocket not connected.');
-            return;
-        }
-        socket.send(JSON.stringify({
-            context: 'vessels.self',
-            put: {
-                path: 'navigation.racing.setStartTime',
-                value: {
-                    command: 'adjust',
-                    delta: deltaSeconds
-                }
-            }
-        }));
-        updateStatus(`Sent delta timeToStart: ${deltaSeconds} sec`);
+        const amount = Math.abs(deltaSeconds) >= 60 ? `${deltaSeconds / 60}min` : `${deltaSeconds}s`;
+        sendPut('navigation.racing.setStartTime', {command: 'adjust', delta: deltaSeconds},
+            `Adjust start ${deltaSeconds > 0 ? '+' : ''}${amount}`);
     }
 
     function setStartTime() {
@@ -746,42 +812,24 @@
             if (date <= now)
                 date.setDate(date.getDate() + 1);
 
-            socket.send(JSON.stringify({
-                context: 'vessels.self',
-                put: {
-                    path: 'navigation.racing.setStartTime',
-                    value: {
-                        command: 'set',
-                        startTime: date.toISOString(),
-                    }
-                }
-            }));
-            updateStatus(`Sent start time: ${date.toLocaleTimeString()}`);
+            sendPut('navigation.racing.setStartTime', {command: 'set', startTime: date.toISOString()},
+                `Start at ${date.toLocaleTimeString()}`);
         } catch (err) {
             console.log('Could not set start at ', err);
         }
     }
 
+    const TIMER_LABEL = {start: 'Start timer', sync: 'Sync timer', reset: 'Reset timer'};
+
     function sendTimerCommand(command) {
-        if (!socket || socket.readyState !== WebSocket.OPEN) {
-            updateStatus('WebSocket not connected.');
-            return;
-        }
-        socket.send(JSON.stringify({
-            context: 'vessels.self',
-            put: {
-                path: 'navigation.racing.setStartTime',
-                value: { command }
-            }
-        }));
-        updateStatus(`Sent timer command: ${command}`);
+        sendPut('navigation.racing.setStartTime', {command}, TIMER_LABEL[command] || `Timer ${command}`);
     }
 </script>
 
 <!-- Race countdown, with the burger that shows or hides the timer controls -->
 <div class="toggle-row" style="margin-top: 1em;">
-    <div>
-        <div style="font-size: 0.75em; color: var(--muted);">Time to start</div>
+    <div class="cross-stat" title="Time to start">
+        <div class="cross-stat-label">TTS</div>
         <div id="timeToStart">--:--</div>
     </div>
     <button class="burger" data-toggles="timerControls" title="Show or hide the timer controls">&#9776;</button>
@@ -809,22 +857,23 @@
 <!-- Start line visualization, with the time and distance to the line below it. -->
 <div class="viz-row">
     <div class="viz">
+        <div id="status">Connecting...</div>
         <svg id="lineSvg" viewBox="0 0 400 260" preserveAspectRatio="xMidYMid meet"></svg>
         <div id="lineInfo" style="font-size: 0.9em; color: var(--muted);"></div>
     </div>
 
     <div class="line-stats">
         <div class="cross-stat" title="Time to line at the effective VMG">
-            <div class="cross-stat-value" id="timeToLine">--:--</div>
             <div class="cross-stat-label">TTL</div>
+            <div class="cross-stat-value" id="timeToLine">--:--</div>
         </div>
         <div class="cross-stat" title="Time to burn: the time to start less the time to line, negative when late">
-            <div class="cross-stat-value" id="timeToBurn">--:--</div>
             <div class="cross-stat-label">TTB</div>
+            <div class="cross-stat-value" id="timeToBurn">--:--</div>
         </div>
         <div class="cross-stat" title="Distance from the bow to the line, negative when OCS">
-            <div class="cross-stat-value" id="distanceToLine">--</div>
             <div class="cross-stat-label">DTL</div>
+            <div class="cross-stat-value" id="distanceToLine">--</div>
         </div>
         <button class="burger" data-toggles="lineControls" title="Show or hide the start line controls">&#9776;</button>
     </div>
@@ -895,11 +944,12 @@
             hidden = !hidden;
             show(hidden);
             try { localStorage.setItem(key, String(hidden)); } catch (e) { /* not kept */ }
+            if (!hidden) warnLogin();
         });
     });
+    checkLogin();
 </script>
 
-<div id="status">Connecting...</div>
 <div id="pluginVersion" style="margin-top: 0.5em; font-size: 0.8em; color: var(--faint);">signalk-racer</div>
 
 </body>

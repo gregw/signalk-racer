@@ -134,7 +134,7 @@ describe('course review endpoint', () => {
         expect(body.route.rows[1].moved).toBeCloseTo(100, -1);
         expect(body.route.rows[0].moved).toBeNull();
         expect(body.nextPoint).toEqual([{label: 'Great circle', bearing: 0.01, distance: 498, source: 'n2k.3'}]);
-        expect(body.nextLeg).toEqual({heading: null, twa: null});
+        expect(body.nextLeg).toEqual({heading: null, length: null, twa: null});
         plugin.stop();
     });
 
