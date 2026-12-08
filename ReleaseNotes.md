@@ -1,14 +1,15 @@
-## 2.0.0 Polars
- + Effective VMG uses the boat's polar from
-   [signalk-polar-management](https://www.npmjs.com/package/signalk-polar-management) 1.5+,
-   when there is one. See [Start VMG](https://github.com/gregw/signalk-racer/wiki/Start-VMG)
+## 2.0.0 Polars, Laylines and Webapp improvements
+ + Effective VMG uses the boat's polar from [signalk-polar-management](https://www.npmjs.com/package/signalk-polar-management) 1.5+, when there is one. See [Start VMG](https://github.com/gregw/signalk-racer/wiki/Start-VMG)
  + VMG samples age out after 10 minutes, and motoring samples are discarded
- + Start VMG zone edges default to 60°, configurable with `startVmgZoneAngle`
+ + Start VMG zone edges default to 60°, configurable with `startVmgZoneAngle`. 
+   These are no laylines, rather typical approach lines.
  + Boats outside the zone, or OCS, approach it from a `clearance` (2 boat lengths) behind the
    line. See [Start VMG Zone](https://github.com/gregw/signalk-racer/wiki/Start-VMG-Zone)
  + New paths: `navigation.racing.startVmgZone.angle`, `navigation.racing.startVmgZone.clearance`
    and `navigation.racing.effectiveVmg.awayFromLine`
- + Webapp: a menu of START, VMG and COURSE pages, with larger fonts
+ + Calculate time and distance to the laylines. See [Laylines](https://github.com/gregw/signalk-racer/wiki/Laylines)
+ + Webapp: a major overhaul to make it directly usable (rather than Skip or KIP widgets).
+ + Webapp: a menu of START, VMG and COURSE pages
  + Webapp: VMG page showing everything behind each VMG, with the VMG adjustments
  + Webapp: COURSE page reviewing every leg of the active route, in the live wind and current
    or ones set by hand: each leg a beat, reach or run with its favoured tack, and the share of the time
@@ -17,7 +18,8 @@
    published
  + Webapp: LAYS page: the waypoint with its lay lines, a wind ladder, and the boat with
    its COG and a 15 minute track (reload twice to clear it), framed with the boat in the
-   bottom third; BTW, DTW and the time and distance to each lay line below, fitting the window
+   bottom third; BTW, DTW and the time and distance to each lay line below, fitting the window.
+   See [Lay lines](https://github.com/gregw/signalk-racer/wiki/Laylines#the-lays-page)
  + Distance and time to the lay lines into the next point on the current COG and SOG, on the
    standard `navigation.racing.layline` and `oppositeLayline` paths, shown on the LAYS page
  + Webapp: COURSE page columns chosen from a menu, including an optional leg time;

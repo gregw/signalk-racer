@@ -939,7 +939,11 @@
             hidden = !hidden;
             show(hidden);
             try { localStorage.setItem(key, String(hidden)); } catch (e) { /* not kept */ }
-            if (!hidden) warnLogin();
+            if (!hidden) {
+                warnLogin();
+                // Scroll so the whole group just opened is in view.
+                requestAnimationFrame(() => group.scrollIntoView({block: 'nearest', behavior: 'smooth'}));
+            }
         });
     });
     checkLogin();
