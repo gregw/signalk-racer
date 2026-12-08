@@ -15,11 +15,11 @@
    on each and on port and starboard; with a polar, the AWA, AWS, VMG and ETA for each leg
  + Webapp: lay lines on the line view (`showLaylines`), from the polar when no angles are
    published
- + Webapp: LAY LINES page: the waypoint with its lay lines, a wind ladder, and the boat with
+ + Webapp: LAYS page: the waypoint with its lay lines, a wind ladder, and the boat with
    its COG and a 15 minute track (reload twice to clear it), framed with the boat in the
    bottom third; BTW, DTW and the time and distance to each lay line below, fitting the window
  + Distance and time to the lay lines into the next point on the current COG and SOG, on the
-   standard `navigation.racing.layline` and `oppositeLayline` paths, shown on the LAY LINES page
+   standard `navigation.racing.layline` and `oppositeLayline` paths, shown on the LAYS page
  + Webapp: COURSE page columns chosen from a menu, including an optional leg time;
    Activate/Deactivate the route shown, and step to the previous or next point; the point
    being sailed to shows its figures from the boat
@@ -35,13 +35,15 @@
    browser's location and tab bars taking height. It stays full screen from page to page:
    each page is shown inside the menu page (`index.html#start`), and a page opened on its own
    moves there
- + Webapp: START and LAY LINES page labels in initials (TTS for the time to start), above each
+ + Webapp: START and LAYS page labels in initials (TTS for the time to start), above each
    value in portrait and beside it in landscape, leaving the drawing more height
  + Webapp: START page TTL, TTB and DTL across the full width in portrait
  + Webapp: START page messages over the drawing; with the controls hidden only problems show,
    and a timer or line command refused (not logged in with write access), failed or unanswered
    is reported
  + Webapp: menu page fits the window, with a DOCUMENTATION button to the wiki
+ + Webapp: the same menu at the top right of every page, Racer : Course · Start · Lays · VMG,
+   with the current page in bold
  + Webapp: COURSE page Current and Next BTW, DTW and TWA below the table; the COURSE and VMG
    page notes moved to the wiki
  + New path: `navigation.racing.nextLegLength`

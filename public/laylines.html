@@ -14,7 +14,7 @@
             /* Sized in em from here, as the other pages are. */
             font-size: clamp(14px, min(12px + 2vw, 3.5vh), 48px);
             margin: 0 auto;
-            padding: 0.5em 16px;
+            padding: 0 16px 0.5em;
             text-align: center;
             /* One window high, with no scrolling: the drawing takes what the rest leaves. */
             box-sizing: border-box;
@@ -25,8 +25,6 @@
             overflow: hidden;
         }
         body > * { flex: none; }
-        .nav { display: flex; justify-content: space-between; align-items: baseline; font-size: 0.8em; margin-bottom: 0.5em; }
-        .nav b { font-size: 1.2em; }
         /* As tall as the window allows, leaving room for the numbers below. */
         #laylineSvg { display: block; width: 100%; flex: 1 1 0; min-height: 0; }
         /* All the figures the same size, in pairs side by side, each on its own row when a
@@ -45,10 +43,7 @@
 </head>
 <body>
 
-<div class="nav">
-    <b>Lay lines</b>
-    <span><a href="index.html">Racer</a> : <a href="start.html">Start</a> &middot; <a href="course.html">Course</a></span>
-</div>
+<nav class="racer-nav"></nav>
 
 <svg id="laylineSvg" viewBox="0 0 450 600" preserveAspectRatio="xMidYMid meet"></svg>
 
