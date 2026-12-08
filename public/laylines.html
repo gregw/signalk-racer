@@ -7,6 +7,7 @@
     <title>SignalK Racer Lay Lines</title>
     <link rel="stylesheet" href="racer-theme.css">
     <script src="racer-theme.js"></script>
+    <script src="racer-fullscreen.js"></script>
     <style>
         body {
             font-family: sans-serif;
@@ -31,8 +32,13 @@
         /* All the figures the same size, in pairs side by side, each on its own row when a
            pair is too wide for the window. */
         .stats { display: flex; flex-wrap: wrap; justify-content: space-evenly; gap: 0.3em 1em; margin-top: 0.3em; }
-        .stat { line-height: 1; white-space: nowrap; }
-        .stat-label { font-size: 0.65em; color: var(--muted); }
+        /* Each value with its label: above it and left justified in portrait, left of it and
+           top justified in landscape, as on the start page. */
+        .stat { line-height: 1; white-space: nowrap; display: flex; flex-direction: column; align-items: flex-start; gap: 0.1em; }
+        .stat-label { font-size: 0.65em; color: var(--muted); text-align: left; }
+        @media (orientation: landscape) {
+            .stat { flex-direction: row; gap: 0.3em; }
+        }
         .stat-value { font-size: min(2em, 8vw, 7vh); font-weight: bold; font-family: monospace; }
         #status { margin-top: 0.5em; font-size: 0.6em; color: var(--faint); }
     </style>
@@ -41,29 +47,29 @@
 
 <div class="nav">
     <b>Lay lines</b>
-    <span><a href="start.html">Start</a> &middot; <a href="course.html">Course</a> &middot; <a href="index.html">Racer</a></span>
+    <span><a href="index.html">Racer</a> : <a href="start.html">Start</a> &middot; <a href="course.html">Course</a></span>
 </div>
 
 <svg id="laylineSvg" viewBox="0 0 450 600" preserveAspectRatio="xMidYMid meet"></svg>
 
 <div class="stats">
     <div class="stat" title="Bearing to the waypoint">
-        <div class="stat-value" id="btw">---°</div>
         <div class="stat-label">BTW</div>
+        <div class="stat-value" id="btw">---°</div>
     </div>
     <div class="stat" title="Distance to the waypoint">
-        <div class="stat-value" id="dtw">--</div>
         <div class="stat-label">DTW</div>
+        <div class="stat-value" id="dtw">--</div>
     </div>
 </div>
 <div class="stats">
     <div class="stat" title="Sailing on at the COG and SOG: the time and distance to the lay line on the other tack, negative when past it">
-        <div class="stat-value"><span id="layTime">--:--</span> <span id="layDistance">--</span></div>
         <div class="stat-label">Lay Line</div>
+        <div class="stat-value"><span id="layTime">--:--</span> <span id="layDistance">--</span></div>
     </div>
     <div class="stat" title="Tacking or gybing now: the time and distance to the lay line on this tack, at the SOG, negative when past it">
-        <div class="stat-value"><span id="oppTime">--:--</span> <span id="oppDistance">--</span></div>
         <div class="stat-label">Other Lay</div>
+        <div class="stat-value"><span id="oppTime">--:--</span> <span id="oppDistance">--</span></div>
     </div>
 </div>
 

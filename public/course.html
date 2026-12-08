@@ -7,6 +7,7 @@
     <title>SignalK Racer Course</title>
     <link rel="stylesheet" href="racer-theme.css">
     <script src="racer-theme.js"></script>
+    <script src="racer-fullscreen.js"></script>
     <style>
         body {
             font-family: sans-serif;
@@ -102,17 +103,18 @@
         .side { display: inline-flex; align-items: center; justify-content: center; width: 0.7em; height: 1em;
                 vertical-align: middle; line-height: 1; }
         .panel { margin-top: 1em; background: var(--panel); border: 1px solid var(--border); border-radius: 6px; padding: 0.6em 0.7em; font-size: 0.9em; }
+        .points td { padding: 0.1em 0.6em 0.1em 0; text-align: left; white-space: nowrap; }
+        .points th { padding: 0 0.6em 0 0; text-align: left; font-weight: normal; color: var(--muted); font-size: 0.85em; }
         .panel h2 { font-size: 0.85em; color: var(--muted); font-weight: normal; margin: 0 0 0.3em; }
         .dim { color: var(--dim); }
         #status { margin-top: 0.8em; font-size: 0.85em; color: var(--error); text-align: center; min-height: 1.2em; }
-        .note { font-size: 0.75em; color: var(--faint); margin-top: 0.8em; line-height: 1.4; }
     </style>
 </head>
 <body>
 
 <h1>
     <span>Course review</span>
-    <span style="font-size:0.7em"><a href="start.html">Start</a> &middot; <a href="vmg.html">VMG</a> &middot; <a href="laylines.html">Lay lines</a> &middot; <a href="index.html">Racer</a>
+    <span style="font-size:0.7em"><a href="index.html">Racer</a> : <a href="start.html">Start</a> &middot; <a href="vmg.html">VMG</a> &middot; <a href="laylines.html">Lay lines</a>
         <span class="menu-wrap">
             <button id="menuButton" title="Columns shown" aria-haspopup="true" aria-expanded="false" onclick="toggleMenu(event)">&#9776;</button>
             <div id="columnMenu" hidden onclick="event.stopPropagation()">
@@ -173,7 +175,7 @@
             <th class="pol app" data-group="pol">AWA</th>
             <th class="pol app" data-group="pol">AWS kn</th>
             <th class="pol vmg" data-group="pol">VMG kn</th>
-            <th class="pol time" data-group="pol" title="The time to sail each leg, HH:MM">Leg time</th>
+            <th class="pol time" data-group="pol" title="Leg time: the time to sail each leg, hours and minutes">HH:MM</th>
             <th class="pol eta" data-group="pol" id="etaHeader">ETA</th>
             <th class="cur" data-group="cur">Set</th>
         </tr>
@@ -182,35 +184,10 @@
     </table>
 </div>
 
-<div class="panel" id="nextLeg"></div>
-
 <div class="panel" id="published"></div>
 
 <div id="status"></div>
 
-<div class="note">
-    Bearings are true. The columns shown are chosen from the &#9776; menu. <b>BTW/DTW</b>: bearing and
-    distance from the boat to each point.
-    <b>Leg heading/length</b>: from the previous point of the course. <b>TWA</b> and <b>Set</b> are
-    the wind and current measured on the boat now (or, with <b>Live</b> off, the TWD and TWS, or
-    the set and drift, set above), projected onto every leg as if they hold for the
-    whole course: they are not a forecast (no GRIBs or tidal predictions are used). <b>TWA</b>: a beat
-    within the tack angle, a run beyond the gybe angle (from
-    <code>performance.beatAngle</code> and <code>gybeAngle</code>, or without them the polar's best VMG
-    angles, or 45° and 135°),
-    otherwise a reach; with the favoured tack, green starboard, red port, smaller the closer a beat
-    or run is to even on both tacks. On the point
-    being sailed to, every figure is from the boat's position rather than the last point, in blue. The totals above the table
-    are for the course still to sail, with each beat and run split between tacks. With a polar,
-    <b>AWA/AWS</b> are the apparent wind sailing each leg (on the tack sailed most) at the polar
-    speed with its performance factor, <b>VMG</b> the speed made good along the leg, <b>Leg time</b> the time to sail it (HH:MM), and <b>ETA</b>
-    the arrival at each point if the wind holds (on a route that is not active, the time from the
-    first point). The current is not allowed for. <b>Set</b>, when the current is known, is an arrow relative to the leg: up with
-    it, down against it, sideways across it, thicker the stronger it is. The next point is
-    highlighted. BTW/DTW published by the server's Course API or a plotter over NMEA are shown
-    below the table. A waypoint moved since the route was made is flagged: the route keeps its own
-    copy of the position, which is what is shown and navigated to.
-</div>
 
 <script>
     const NM = 1852;
@@ -552,7 +529,7 @@
         document.querySelector('table').classList.toggle('has-polar', polar);
         fitGroups();
         if (!route) {
-            document.getElementById('routeState').textContent = data.nextPoint.length ? 'no route: published next point below' : 'no route';
+            document.getElementById('routeState').textContent = data.nextPoint.length ? 'no route: current point below' : 'no route';
             document.getElementById('remaining').textContent = '--';
             tbody.innerHTML = '';
             renderTotals(null);
@@ -586,22 +563,20 @@
                 </tr>`).join('');
         }
 
-        // The next leg as published by the plugin (navigation.racing.nextLegHeading and
-        // nextLegTrueWindAngle): the leg after the point being sailed to.
-        const after = route?.active ? route.rows.find(r => r.status === 'next') : null;
-        const afterRow = after ? route.rows[after.index + 1] : null;
-        document.getElementById('nextLeg').innerHTML =
-            '<h2>Next leg, as published by the plugin' +
-            (afterRow ? ` (row ${afterRow.index + 1}, the leg after the point being sailed to)` : '') + '</h2>' +
-            `<div>Heading ${deg(rad2deg(data.nextLeg.heading))}, TWA ${twa(rad2deg(data.nextLeg.twa))}</div>`;
-
-        const published = document.getElementById('published');
-        published.innerHTML = '<h2>Next point, as published by the Course API or over NMEA</h2>' + (data.nextPoint.length
-            ? data.nextPoint.map(p => `<div><b>${p.label}</b>: BTW ${deg(rad2deg(p.bearing))}, DTW ${dist(p.distance)}
-                ${p.bearing != null && data.twd != null ? `, TWA ${twa(((rad2deg(data.twd) - rad2deg(p.bearing)) % 360 + 540) % 360 - 180)}` : ''}
-                <span class="dim">(${p.source ?? 'unknown source'})</span></div>`).join('')
-            : '<span class="dim">none</span>') +
-            `<div class="dim" style="font-size:0.8em;margin-top:0.4em">signalk-racer ${data.pluginVersion}</div>`;
+        // The point being sailed to, from the Course API or a plotter over NMEA, and the leg after
+        // it, from the plugin's navigation.racing.nextLeg* paths.
+        const point = data.nextPoint[0];
+        const twaTo = (bearing) => bearing != null && data.twd != null
+            ? twa(((rad2deg(data.twd) - rad2deg(bearing)) % 360 + 540) % 360 - 180) : '--';
+        const pointRow = (label, title, bearing, distance, angle) =>
+            `<tr title="${title}"><th>${label}</th><td>${deg(rad2deg(bearing))}</td><td>${dist(distance)}</td><td>${angle}</td></tr>`;
+        document.getElementById('published').innerHTML =
+            '<table class="points"><tr><th></th><th>BTW</th><th>DTW</th><th>TWA</th></tr>' +
+            pointRow('Current', point ? `The point being sailed to, from ${point.label} (${point.source ?? 'unknown source'})` : 'No point being sailed to',
+                point?.bearing ?? null, point?.distance ?? null, twaTo(point?.bearing ?? null)) +
+            pointRow('Next', 'The leg after the point being sailed to, from the plugin',
+                data.nextLeg.heading, data.nextLeg.length, twa(rad2deg(data.nextLeg.twa))) +
+            '</table>';
     }
 
     async function poll() {
