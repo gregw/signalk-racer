@@ -7,14 +7,20 @@
  * page's links to the other pages change the shell's hash, so the back button works, and its
  * Racer link goes back to the menu.
  *
- * Every page has the full screen button at the very top right: at the end of its header (the
- * .nav, or the h1). In a page shown in the shell, it puts the shell into full screen. It is
+ * Each page's menu, top right, is the same everywhere: Racer, back to the menu, then every page,
+ * the current one in bold rather than a link. It is built here into the page's .racer-nav,
+ * before anything the page puts there itself (the course page's columns menu).
+ *
+ * Every page has the full screen button at the very top right: at the end of its menu (or of
+ * the menu page's h1). In a page shown in the shell, it puts the shell into full screen. It is
  * left out where the browser has no full screen (an iPhone).
  */
 (function (global) {
     'use strict';
 
-    const PAGES = ['start', 'course', 'laylines', 'vmg'];
+    // In the order of the menu page's buttons.
+    const MENU = [['course', 'Course'], ['start', 'Start'], ['laylines', 'Lays'], ['vmg', 'VMG']];
+    const PAGES = MENU.map(entry => entry[0]);
     const file = global.location.pathname.split('/').pop() || 'index.html';
     const name = file.replace(/\.html$/, '');
     const isShell = name === 'index' || file === '';
@@ -39,9 +45,20 @@
     const request = root.requestFullscreen || root.webkitRequestFullscreen;
     const current = () => top.document.fullscreenElement || top.document.webkitFullscreenElement;
 
+    function buildMenu() {
+        const nav = document.querySelector('.racer-nav');
+        if (!nav) return;
+        const pages = document.createElement('span');
+        pages.className = 'pages';
+        pages.innerHTML = '<a href="index.html">Racer</a> : ' + MENU.map(([page, label]) => page === name
+            ? `<b class="current" aria-current="page" data-label="${label}">${label}</b>`
+            : `<a href="${page}.html" data-label="${label}">${label}</a>`).join(' &middot; ');
+        nav.prepend(pages);
+    }
+
     function addButton() {
         if (!request) return;
-        const header = document.querySelector('.nav, body > h1');
+        const header = document.querySelector('.racer-nav, body > h1');
         if (!header) return;
         const button = document.createElement('button');
         button.id = 'fullscreen';
@@ -62,11 +79,9 @@
         top.document.addEventListener('webkitfullscreenchange', update);
         update();
 
-        // Beside the page links when there are some, else at the right of the header.
-        const links = header.children.length > 1 ? header.lastElementChild : null;
-        if (links) {
-            links.classList.add('with-fullscreen');
-            links.appendChild(button);
+        // Last in the menu, or at the right of the menu page's title.
+        if (header.classList.contains('racer-nav')) {
+            header.appendChild(button);
         } else {
             header.classList.add('with-fullscreen-header');
             header.appendChild(button);
@@ -123,6 +138,7 @@
         };
 
     function ready() {
+        buildMenu();
         addButton();
         followLinks();
         if (isShell) runShell();

@@ -14,11 +14,10 @@
             /* Scales with the width, more gently than the other pages, as three cards sit
                across: about 17px on a phone, 22px at 1300px, up to 32px. */
             font-size: clamp(16px, 8px + 1.1vw, 32px);
-            margin: 1em auto;
+            margin: 0 auto 1em;
             padding: 0 16px;
             max-width: 2200px;
         }
-        h1 { font-size: 1.2em; margin: 0 0 0.5em; display: flex; justify-content: space-between; align-items: baseline; }
 
         button {
             cursor: pointer;
@@ -96,10 +95,7 @@
 </head>
 <body>
 
-<h1>
-    <span>VMG detail</span>
-    <span style="font-size:0.7em"><a href="index.html">Racer</a> : <a href="start.html">Start</a> &middot; <a href="laylines.html">Lay lines</a> &middot; <a href="course.html">Course</a></span>
-</h1>
+<nav class="racer-nav"></nav>
 
 <div class="cross">
     <div class="card" id="centre"></div>

@@ -14,11 +14,10 @@
             /* Everything is sized in em from here, so the page scales with its width:
                about 19px on a phone, 32px at 1000px, up to 48px on a large screen. */
             font-size: clamp(18px, 12px + 2vw, 48px);
-            margin: 1em auto;
+            margin: 0 auto 1em;
             padding: 0 16px;
             max-width: 2200px;
         }
-        h1 { font-size: 1.2em; margin: 0 0 0.3em; display: flex; justify-content: space-between; align-items: baseline; }
 
         .bar { display: flex; flex-wrap: wrap; gap: 0.15em 1.5em; align-items: center; margin-bottom: 0.3em; font-size: 0.9em; line-height: 1.2; }
         .bar .label { color: var(--muted); }
@@ -58,10 +57,11 @@
         table.hide-vmg .vmg, table.hide-time .time, table.hide-eta .eta, table.hide-cur .cur { display: none !important; }
 
         /* The column menu, top right. */
-        .menu-wrap { position: relative; display: inline-block; margin-left: 0.6em; }
+        /* The columns menu at the left of the page menu, so its links line up with every other page's. */
+        .menu-wrap { position: relative; display: inline-block; order: -1; margin-right: auto; }
         #menuButton { font-size: 1em; line-height: 1; padding: 0.15em 0.4em; background: var(--input); color: var(--fg);
                       border: 1px solid var(--input-border); border-radius: 4px; cursor: pointer; }
-        #columnMenu { position: absolute; right: 0; top: 1.8em; z-index: 5; background: var(--panel); border: 1px solid var(--input-border);
+        #columnMenu { position: absolute; left: 0; top: 1.8em; z-index: 5; background: var(--panel); border: 1px solid var(--input-border);
                       border-radius: 6px; padding: 0.4em 0.7em; font-size: 0.65em; font-weight: normal;
                       white-space: nowrap; text-align: left; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.5); }
         #columnMenu[hidden] { display: none; }
@@ -112,18 +112,15 @@
 </head>
 <body>
 
-<h1>
-    <span>Course review</span>
-    <span style="font-size:0.7em"><a href="index.html">Racer</a> : <a href="start.html">Start</a> &middot; <a href="vmg.html">VMG</a> &middot; <a href="laylines.html">Lay lines</a>
-        <span class="menu-wrap">
-            <button id="menuButton" title="Columns shown" aria-haspopup="true" aria-expanded="false" onclick="toggleMenu(event)">&#9776;</button>
-            <div id="columnMenu" hidden onclick="event.stopPropagation()">
-                <h2>Columns</h2>
-                <div id="columnChoices"></div>
-            </div>
-        </span>
+<nav class="racer-nav">
+    <span class="menu-wrap">
+        <button id="menuButton" title="Columns shown" aria-haspopup="true" aria-expanded="false" onclick="toggleMenu(event)">&#9776;</button>
+        <div id="columnMenu" hidden onclick="event.stopPropagation()">
+            <h2>Columns</h2>
+            <div id="columnChoices"></div>
+        </div>
     </span>
-</h1>
+</nav>
 
 <div class="bar">
     <span><span class="label">Route</span> <select id="route" onchange="selectRoute(this.value)"></select></span>

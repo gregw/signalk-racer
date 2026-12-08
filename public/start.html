@@ -27,13 +27,11 @@
                about 19px on a phone, 32px at 1000px, up to 48px on a large screen. */
             font-size: clamp(18px, 12px + 2vw, 48px);
             max-width: 100%;
-            margin: 1em auto;
+            margin: 0 auto 1em;
             padding: 0 16px;
             text-align: center;
         }
 
-        .nav { display: flex; justify-content: space-between; align-items: baseline; font-size: 0.8em; margin-bottom: 0.5em; }
-        .nav b { font-size: 1.2em; }
 
         /* Time and distance to the line, either side below the drawing. */
         .line-stats { width: 100%; display: flex; justify-content: center; align-items: center; gap: min(1.2em, 3vw); }
@@ -124,7 +122,7 @@
         /* With both groups hidden, the page is one window high: the time to start at the top,
            TTL, TTB and DTL along the bottom, and the drawing filling between them. */
         body.hide-timerControls.hide-lineControls {
-            margin: 0 auto; padding: 0.5em 16px; box-sizing: border-box;
+            margin: 0 auto; padding: 0 16px 0.5em; box-sizing: border-box;
             height: 100vh; height: 100dvh; overflow: hidden;
             display: flex; flex-direction: column;
         }
@@ -148,10 +146,7 @@
 </head>
 <body>
 
-<div class="nav">
-    <b>Start</b>
-    <span><a href="index.html">Racer</a> : <a href="vmg.html">VMG</a> &middot; <a href="laylines.html">Lay lines</a> &middot; <a href="course.html">Course</a></span>
-</div>
+<nav class="racer-nav"></nav>
 
 <script src="racer-draw.js"></script>
 <script src="line-view.js"></script>
