@@ -1,3 +1,17 @@
+## 2.0.1 The hull
+ + `navigation.position` is taken to be the CCRP, as corrected by the server's GNSS correction:
+   the GPS antenna offsets are no longer worked out by racer
+ + The hull is a triangle about the CCRP: the bow LOA/2 forward, and the stern corners LOA/2 aft
+   and `design.beam`/2 either side. The distance to the line is measured from whichever is
+   nearest: the bow, a stern corner when sailing away from the line, or the point furthest
+   over when OCS, so it turns positive only when the whole hull has ducked back behind the line.
+   See [The hull](https://github.com/gregw/signalk-racer/wiki/Bow-position)
+ + New path `navigation.racing.startApproach`: the point measured from, as an offset from the
+   position, and the legs of its approach
+ + Webapp: the START line view draws the hull about the position, and the approach from that
+   point, as published, so it always agrees with the distance to the line. It drew the
+   position as the bow, out by half a boat length
+
 ## 2.0.0 Polars, Laylines and Webapp improvements
  + Effective VMG uses the boat's polar from [signalk-polar-management](https://www.npmjs.com/package/signalk-polar-management) 1.5+, when there is one. See [Start VMG](https://github.com/gregw/signalk-racer/wiki/Start-VMG)
  + VMG samples age out after 10 minutes, and motoring samples are discarded

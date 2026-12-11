@@ -36,9 +36,9 @@ See [Configuration](https://github.com/gregw/signalk-racer/wiki/Configuration) f
 ### Required
 - **[Signal K server](https://github.com/SignalK/signalk-server) 2.x** on Node 18+. Its
   Resources API holds the line's waypoints, its Course API the active route, and its vessel
-  settings the GPS offsets and boat length for the
-  [bow position](https://github.com/gregw/signalk-racer/wiki/Bow-position) (with the GNSS (CCRP)
-  correction of 2.31+ also understood).
+  settings the boat length and beam for the
+  [hull](https://github.com/gregw/signalk-racer/wiki/Bow-position), about the position as
+  corrected to the CCRP by the server's GNSS correction (2.31+).
 - **A GPS**, connected through the server's built in
   [NMEA 2000](https://www.npmjs.com/package/@signalk/n2k-signalk) or
   [NMEA 0183](https://www.npmjs.com/package/@signalk/nmea0183-signalk) support, for the position,
@@ -87,7 +87,7 @@ The details are in the [wiki](https://github.com/gregw/signalk-racer/wiki):
 - [Configuration](https://github.com/gregw/signalk-racer/wiki/Configuration) parameters
 - [Algorithms](https://github.com/gregw/signalk-racer/wiki/Algorithms) for the line, distance, time to line and time to burn
 - [Start VMG](https://github.com/gregw/signalk-racer/wiki/Start-VMG): how the best and effective VMGs are worked out, with and without polars
-- [Bow position](https://github.com/gregw/signalk-racer/wiki/Bow-position) and the server's GNSS (CCRP) correction
+- [The hull](https://github.com/gregw/signalk-racer/wiki/Bow-position): the bow and stern corners about the CCRP
 - [Webapp](https://github.com/gregw/signalk-racer/wiki/Webapp) start line visualisation and VMG detail page
 - [Skip Widgets](https://github.com/gregw/signalk-racer/wiki/Skip-Widgets)
 - [API](https://github.com/gregw/signalk-racer/wiki/API) for setting the line, timer and VMGs

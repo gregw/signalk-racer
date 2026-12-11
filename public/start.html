@@ -254,6 +254,9 @@
         timeToLine: null,
         timeToBurn: null,
         distanceToLine: null,
+        // navigation.racing.startApproach: the point of the hull the distance to the line
+        // is measured from, as an offset from the position (the CCRP), and its legs.
+        startApproach: null,
         boatLength: null,
         twd: null,
         // The lay lines: the plugin's showLaylines setting, and the tack and gybe angles
@@ -496,6 +499,10 @@
                                     break;
                                 case "navigation.racing.distanceStartline":
                                     nav.distanceToLine = value.value;
+                                    scheduleRender();
+                                    break;
+                                case "navigation.racing.startApproach":
+                                    nav.startApproach = value.value;
                                     scheduleRender();
                                     break;
                                 case "navigation.racing.stbLineBias":
