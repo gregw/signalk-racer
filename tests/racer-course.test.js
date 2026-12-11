@@ -3,7 +3,7 @@
 'use strict';
 
 const geolib = require('geolib');
-const {courseReview, legSailing, sailingTotals, signedDegrees} = require('../course');
+const {courseReview, legSailing, polarVmc, sailingTotals, signedDegrees} = require('../course');
 
 const ORIGIN = {latitude: -33.85, longitude: 151.25};
 // A point the given metres north and east of the origin.
@@ -362,5 +362,43 @@ describe('tackAngles', () => {
 
     test('otherwise 45 and 135', () => {
         expect(tackAngles()).toEqual({beatAngle: 45, gybeAngle: 135, source: 'default'});
+    });
+});
+
+describe('polar VMC to a mark', () => {
+    // No way within 40° of the wind, 3 m/s close hauled, rising to 4 m/s on a beam reach.
+    const speedAt = (twa) => {
+        const deg = twa * 180 / Math.PI;
+        return deg < 40 ? 0 : 3 + Math.sin(Math.min(deg, 90) * Math.PI / 180) - Math.sin(40 * Math.PI / 180);
+    };
+
+    test('a mark dead upwind: close hauled, the two tacks the same', () => {
+        const {best, other} = polarVmc(0, 0, speedAt);
+        expect(Math.abs(best.twa)).toBeCloseTo(40, 0);
+        expect(other.vmc).toBeCloseTo(best.vmc, 6);
+        expect(best.side).not.toBe(other.side);
+        expect(best.vmc).toBeCloseTo(speedAt(40 * Math.PI / 180) * Math.cos(40 * Math.PI / 180), 3);
+    });
+
+    test('a mark on the beam: straight at it, the other tack no use', () => {
+        // Wind from the north, the mark due east: the wind on the port side.
+        const {best, other} = polarVmc(90, 0, speedAt);
+        expect(best.heading).toBeCloseTo(90, 0);
+        expect(best.side).toBe('P');
+        expect(best.vmc).toBeCloseTo(4 - Math.sin(40 * Math.PI / 180), 3);
+        expect(other.vmc).toBeLessThan(best.vmc / 2);
+    });
+
+    test('a mark 20° off the wind: the tack pointing at it is better', () => {
+        // The mark at 020°, the wind from 000°: on port tack, sailing 040°, it is 20° off.
+        const {best, other} = polarVmc(20, 0, speedAt);
+        expect(best.side).toBe('P');
+        expect(best.heading).toBeCloseTo(40, 0);
+        expect(other.heading).toBeCloseTo(320, 0);
+        expect(best.vmc).toBeGreaterThan(other.vmc);
+    });
+
+    test('no polar speeds: nothing', () => {
+        expect(polarVmc(0, 0, () => null)).toBeNull();
     });
 });

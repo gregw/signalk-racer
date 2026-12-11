@@ -61,6 +61,7 @@
             padding: 0.6em 0.7em;
         }
         .card.leg { border-color: var(--highlight-fg); }
+        .card.started { opacity: 0.5; }
         .card h2 {
             font-size: 0.85em;
             color: var(--muted);
@@ -70,6 +71,10 @@
             justify-content: space-between;
         }
         .leg-tag { color: var(--highlight-fg); }
+        .stb { color: var(--stb-text); }
+        .port { color: var(--port-text); }
+        /* The waypoint's section, then the start's, in the one box. */
+        #centre table + h2 { margin-top: 0.7em; }
         .best { font-size: 2.2em; font-weight: bold; font-family: monospace; line-height: 1.1; }
         .source { font-size: 0.75em; padding: 0.1em 0.4em; border-radius: 3px; margin-left: 0.4em; vertical-align: middle; }
         .source.polar { background: var(--tag-polar); color: var(--tag-polar-fg); }
@@ -150,6 +155,8 @@
         const leg = legs.awayFromLine === name ? 'away from line' : legs.toLine === name ? 'to line'
             : legs.alongLine === name ? 'along line' : '';
         card.classList.toggle('leg', !!leg);
+        // After the gun the start line's VMGs are history: greyed, but still there to read.
+        card.classList.toggle('started', !!data.started);
         card.querySelector('.leg-tag').textContent = leg;
         // The big number is the effective VMG, tagged with what is forcing it.
         const floor = data.config.minEffectiveVmg;
@@ -179,11 +186,37 @@
                 is(fromBest('override'), 'from'));
     }
 
+    // Closing on the point being sailed to, for after the start: the VMC now and the best the
+    // polar allows, on the better tack and the other.
+    function waypointSection(w) {
+        if (!w) return '';
+        const degrees = (v) => v == null ? '--' : String(Math.round((v % 360 + 360) % 360)).padStart(3, '0') + '°';
+        const distance = (m) => m == null ? '--' : m < 1852 ? Math.round(m) + ' m' : (m / 1852).toFixed(2) + ' nm';
+        const tack = (t) => `${degrees(t.heading)} / ${Math.round(Math.abs(t.twa))}° <span class="${t.side === 'S' ? 'stb' : 'port'}">${t.side}</span>`;
+        const time = (s) => {
+            if (s == null) return '--';
+            const minutes = Math.round(s / 60);
+            return `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, '0')}`;
+        };
+        const best = w.best, other = w.other;
+        return `
+            <h2><span>To the waypoint</span><span>${best ? 'at the polar' : '<span class="dim">no polar</span>'}</span></h2>
+            <table>
+                ${row('BTW / DTW', `${degrees(w.btw)} / ${distance(w.dtw)}`)}
+                ${row('VMC now (SOG)', kn(w.vmcNow))}
+                ${row('Polar VMC', best ? kn(best.vmc) : '--')}
+                ${row('Best heading / TWA', best ? tack(best) : '--')}
+                ${other && other.vmc > 0 ? row('Other tack', `${tack(other)}, ${kn(other.vmc)}`) : ''}
+                ${row('VMC ratio', pct(w.ratio))}
+                ${row('Time at polar VMC', time(w.time))}
+            </table>`;
+    }
+
     function renderCentre(data) {
         const i = data.inputs || {};
         const p = data.pool;
         const legs = data.legs;
-        document.getElementById('centre').innerHTML = `
+        document.getElementById('centre').innerHTML = waypointSection(data.waypoint) + `
             <h2><span>Polar and wind</span><span>${data.polar ? 'polar in use' : '<span class="dim">no polar</span>'}</span></h2>
             <table>
                 ${row('TWS / TWD', i.tws == null ? '--' : `${kn(i.tws)} / ${deg(i.twd)}`)}
