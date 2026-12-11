@@ -165,3 +165,115 @@ describe('racer line view from the hull', () => {
         expect(leg(svg, 'Best VMG to the line')).toBeNull();
     });
 });
+
+// The frame: a landscape tablet's drawing, 1200 x 520 pixels, which line-view.js draws in a
+// 600 x 260 viewBox; the drawing area is that less the margins it keeps clear.
+describe('racer line view framing', () => {
+    const PX_W = 1200, PX_H = 520, W = 600, H = 260, TOP = 26, BOTTOM = H - 26, SIDE = 28;
+    const AREA_W = W - 2 * SIDE, AREA_H = BOTTOM - TOP;
+    // The room the line's label takes above it.
+    const LABEL = Math.ceil(28.8 * 1.25) + 4;
+    const LINE = 200;
+
+    // The boat so many metres north of the line's port (pin) end, heading back to it; the
+    // line runs east from the pin, so north is over it.
+    function overPin(north, heading = 180) {
+        return published({
+            'navigation.position': {value: POSITION},
+            'navigation.headingTrue': {value: degrees(heading)},
+            'design.length': {value: {overall: 10}},
+        }, async (setEnd) => {
+            await setEnd('stb', at(-north, LINE));
+            await setEnd('port', at(-north, 0));
+        });
+    }
+
+    function viewer() {
+        const svg = {
+            innerHTML: '',
+            setAttribute: () => {},
+            getBoundingClientRect: () => ({width: PX_W, height: PX_H}),
+        };
+        const view = window.RacerLineView.create(svg);
+        return (nav) => { view.render(nav); return measure(svg.innerHTML, nav); };
+    }
+
+    // What the drawing shows: the line, its scale, and the box around the content.
+    function measure(svg, nav) {
+        const line = /<line x1="([^"]+)" y1="([^"]+)" x2="([^"]+)" y2="[^"]+" stroke="[^"]+" stroke-width="4" stroke-dasharray="10 8"/.exec(svg);
+        const portX = Number(line[1]), lineY = Number(line[2]), stbX = Number(line[3]);
+        const scale = Math.abs(stbX - portX) / nav.lineLength;
+        // The line's label above it is content too.
+        const xs = [portX], ys = [lineY, lineY - LABEL];
+        const hullD = /<path d="(M[^"]+)" fill="[^"]+"><title>SOG/.exec(svg)[1];
+        for (const m of hullD.matchAll(/(-?[\d.]+),(-?[\d.]+)/g)) { xs.push(Number(m[1])); ys.push(Number(m[2])); }
+        for (const m of svg.matchAll(/<g><title>[^<]*<\/title><line x1="([^"]+)" y1="([^"]+)" x2="([^"]+)" y2="([^"]+)"/g)) {
+            xs.push(Number(m[1]), Number(m[3])); ys.push(Number(m[2]), Number(m[4]));
+        }
+        // The run of line kept in frame: five boat lengths from the pin.
+        xs.push(portX + Math.sign(stbX - portX) * 50 * scale);
+        const box = {left: Math.min(...xs), right: Math.max(...xs), top: Math.min(...ys), bottom: Math.max(...ys)};
+        return {scale, lineY, portX, stbX, box,
+            fill: Math.max((box.right - box.left) / AREA_W, (box.bottom - box.top) / AREA_H)};
+    }
+
+    function inside(m) {
+        expect(m.box.left).toBeGreaterThanOrEqual(0);
+        expect(m.box.right).toBeLessThanOrEqual(W);
+        expect(m.box.top).toBeGreaterThanOrEqual(0);
+        expect(m.box.bottom).toBeLessThanOrEqual(H);
+    }
+
+    test('300m over off the pin: the boat at the top, the line along the bottom, filling the height', async () => {
+        const m = viewer()(await overPin(300));
+        inside(m);
+        // The content's bottom on the drawing's: the line, or a short leg just below it
+        // where a stern corner pokes past the pin.
+        expect(m.box.bottom).toBeCloseTo(BOTTOM, 0);
+        expect(m.lineY).toBeGreaterThan(BOTTOM - 0.05 * AREA_H);
+        expect(m.box.top).toBeLessThan(TOP + 0.25 * AREA_H);
+        expect(m.fill).toBeGreaterThan(0.75);
+    });
+
+    test('behind the line: the line along the top, under its label', async () => {
+        const nav = await published({
+            'navigation.position': {value: POSITION},
+            'navigation.headingTrue': {value: 0},
+            'design.length': {value: {overall: 10}},
+        }, async (setEnd) => {
+            await setEnd('stb', at(150, LINE));
+            await setEnd('port', at(150, 0));
+        });
+        const m = viewer()(nav);
+        inside(m);
+        // The label above the line reaching to just under the top of the drawing.
+        expect(m.lineY).toBeCloseTo(LABEL, 0);
+        expect(m.fill).toBeGreaterThan(0.75);
+    });
+
+    test('running back in from 300m over: zooms in by steps, never out, always filling', async () => {
+        const view = viewer();
+        const seen = [];
+        for (let north = 300; north >= 10; north -= 5)
+            seen.push(view(await overPin(north)));
+        for (let i = 1; i < seen.length; i++)
+            expect(seen[i].scale).toBeGreaterThanOrEqual(seen[i - 1].scale * 0.999);
+        for (const m of seen) {
+            inside(m);
+            expect(m.fill).toBeGreaterThan(0.75);
+        }
+        expect(seen[seen.length - 1].scale / seen[0].scale).toBeGreaterThan(1.25 ** 4);
+        // Steps, not a continuous zoom: far fewer scales than positions.
+        const scales = new Set(seen.map(m => m.scale.toFixed(3)));
+        expect(scales.size).toBeLessThan(seen.length / 3);
+    });
+
+    test('holding a course: the line stays still while the boat moves', async () => {
+        const view = viewer();
+        const first = view(await overPin(120, 180));
+        const next = view(await overPin(118, 180));
+        expect(next.scale).toBeCloseTo(first.scale, 6);
+        expect(next.lineY).toBeCloseTo(first.lineY, 6);
+        expect(next.portX).toBeCloseTo(first.portX, 6);
+    });
+});
