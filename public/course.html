@@ -19,13 +19,22 @@
             max-width: 2200px;
         }
 
+        /* The page is one window high: the detail table scrolls in the room the rest leaves it. */
+        body { height: 100vh; height: 100dvh; box-sizing: border-box; display: flex; flex-direction: column; }
+        body > * { flex: none; }
+
         .bar { display: flex; flex-wrap: wrap; gap: 0.15em 1.5em; align-items: center; margin-bottom: 0.3em; font-size: 0.9em; line-height: 1.2; }
-        .bar .label { color: var(--muted); }
+        .bar .label, .conds .label, .totals .label { color: var(--muted); }
+        .conds { display: flex; flex-wrap: wrap; gap: 0.15em 1.5em; margin: 0.4em 0; font-size: 0.9em; line-height: 1.2; }
         select { font-size: 1em; padding: 0.2em; background: var(--input); color: var(--input-fg); border: 1px solid var(--input-border); border-radius: 4px; }
         .big { font-family: monospace; font-weight: bold; font-size: 1.2em; }
 
         /* The wind and current the course is reviewed in: live, or set here. Read-only while live. */
-        .cond { display: flex; flex-wrap: wrap; align-items: center; gap: 0.15em 1em; flex-basis: 100%; }
+        /* Live, the wind and current share a line; each set by hand has a line of its own. */
+        .cond { display: flex; flex-wrap: wrap; align-items: center; gap: 0.15em 1em; }
+        .cond.manual { flex-basis: 100%; }
+        /* No current known and none set: just the empty boxes, to type one into. */
+        .cond.empty .adj { display: none; }
         .cond label { white-space: nowrap; }
         .cond .group { display: inline-flex; align-items: center; gap: 0.25em; white-space: nowrap; }
         .cond input[type=number] { width: 2.6em; -moz-appearance: textfield; font-size: 1em; text-align: right; background: var(--input); color: var(--input-fg);
@@ -36,24 +45,26 @@
         .cond .adj:disabled { display: none; }
         .cond input::-webkit-inner-spin-button, .cond input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
 
-        .scroll { overflow-x: auto; }
+        .scroll { flex: 1 1 auto; min-height: 6em; overflow: auto; }
+        /* The headings stay at the top as the rows scroll under them. */
+        #detail thead { position: sticky; top: 0; z-index: 2; background: var(--bg); }
         table { width: 100%; border-collapse: collapse; font-size: 0.85em; }
+        /* The detail table at the size it has in landscape, on the longer side of the window:
+           fitTable() shrinks it only as far as keeping the columns up to the kind of leg in view. */
+        #detail { font-size: calc(0.85 * clamp(18px, 12px + 2vmax, 48px)); }
         th { color: var(--muted); font-weight: normal; font-size: 0.8em; text-align: right; padding: 0.3em 0.5em; border-bottom: 1px solid var(--border); white-space: nowrap; }
         th.l, td.l { text-align: left; }
         td { padding: 0.15em 0.5em; text-align: right; font-family: monospace; white-space: nowrap; border-bottom: 1px solid var(--rule); }
         /* Names wrap rather than widen the table. */
         td.name { font-family: sans-serif; white-space: normal; }
-        th.group { text-align: center; border-bottom: none; color: var(--faint); }
 
         /* The point number and name stay in view when the table scrolls sideways. */
         .c0, .c1 { position: sticky; background: var(--bg); z-index: 1; }
         .c0 { left: 0; width: 2.2em; min-width: 2.2em; box-sizing: border-box; padding-left: 0.3em; padding-right: 0.3em; }
         .c1 { left: 2.2em; max-width: 9em; border-right: 1px solid var(--border); }
 
-        /* The From here columns are smaller. */
-        td.here { font-size: 0.7em; }
         /* Columns hidden from the menu. */
-        table.hide-here .here, table.hide-leg .leg, table.hide-twa .twa, table.hide-app .app,
+        table.hide-leg .leg, table.hide-twa .twa, table.hide-app .app,
         table.hide-vmg .vmg, table.hide-time .time, table.hide-eta .eta, table.hide-cur .cur { display: none !important; }
 
         /* The column menu, top right. */
@@ -74,16 +85,14 @@
         .nav-buttons button:disabled { opacity: 0.35; cursor: default; }
         .nav-buttons button.off { background: var(--neutral); }
 
-        /* The totals of the length and time columns, under them. */
-        tfoot td { border-top: 1px solid var(--border); border-bottom: none; font-weight: bold; padding-top: 0.3em; }
-        tfoot td.name { font-weight: normal; color: var(--muted); }
-
         tr.passed td { color: var(--dim); }
         tr.next td { background: var(--highlight); color: var(--highlight-fg); font-weight: bold; }
+        /* The point after it, lightly: the leg to sail next. */
+        tr.after td { background: color-mix(in srgb, var(--highlight) 40%, var(--bg)); }
         /* The point being sailed to: its figures are from the boat, not from the last point. */
         tr.next.from-boat td:not(.c0):not(.c1) { color: var(--link); }
-        .published { display: block; font-size: 0.8em; color: var(--link); font-weight: normal; }
         .moved { color: var(--error); font-size: 0.8em; font-family: sans-serif; display: block; }
+        .moved a { color: var(--link); margin-left: 0.4em; }
         .stb { color: var(--stb-text); }
         .port { color: var(--port-text); }
         .sail { color: var(--faint); font-size: 0.8em; }
@@ -97,7 +106,7 @@
         .arrow { position: relative; display: inline-block; width: 1.6em; height: 1.6em; vertical-align: middle; }
         .arrow svg { width: 100%; height: 100%; }
 
-        .totals { display: flex; flex-wrap: wrap; gap: 0 1em; align-items: baseline; margin-bottom: 0.4em; font-size: 0.9em; line-height: 1.2; }
+        .totals { display: flex; flex-wrap: wrap; gap: 0 1em; align-items: baseline; margin-top: 0.4em; font-size: 0.9em; line-height: 1.2; }
         .totals b { font-family: monospace; font-size: 1.15em; }
         .totals .sep { width: 0.5em; }
         /* A fixed box, so a smaller tack letter stays centred and keeps the kind of leg in line. */
@@ -106,12 +115,8 @@
         td.kind { padding-left: 0.2em; }
         .side { display: inline-flex; align-items: center; justify-content: center; width: 0.7em; height: 1em;
                 vertical-align: middle; line-height: 1; }
-        .panel { margin-top: 1em; background: var(--panel); border: 1px solid var(--border); border-radius: 6px; padding: 0.6em 0.7em; font-size: 0.9em; }
-        .points td { padding: 0.1em 0.6em 0.1em 0; text-align: left; white-space: nowrap; }
-        .points th { padding: 0 0.6em 0 0; text-align: left; font-weight: normal; color: var(--muted); font-size: 0.85em; }
-        .panel h2 { font-size: 0.85em; color: var(--muted); font-weight: normal; margin: 0 0 0.3em; }
         .dim { color: var(--dim); }
-        #status { margin-top: 0.8em; font-size: 0.85em; color: var(--error); text-align: center; min-height: 1.2em; }
+        #status { margin-top: 0.3em; font-size: 0.85em; color: var(--error); text-align: center; min-height: 1.2em; }
     </style>
 </head>
 <body>
@@ -128,13 +133,14 @@
 
 <div class="bar">
     <span><span class="label">Route</span> <select id="route" onchange="selectRoute(this.value)"></select></span>
-    <span id="routeState" class="label"></span>
     <span class="nav-buttons">
         <button id="prevPoint" onclick="advance(-1)" title="Back to the previous point">&lt;</button>
         <button id="activate" onclick="toggleActive()"></button>
         <button id="nextPoint" onclick="advance(1)" title="On to the next point">&gt;</button>
     </span>
-    <span><span class="label">Remaining</span> <span id="remaining" class="big">--</span></span>
+</div>
+
+<div class="conds">
     <span class="cond" id="wind">
         <label class="label"><input type="checkbox" id="liveWind" checked onchange="setLive('wind', this.checked)"> Live</label>
         <span class="group"><span class="label">TWD</span>
@@ -151,42 +157,32 @@
     </span>
 </div>
 
-<div class="totals" id="totals"></div>
-
+<!-- The detail: scrolls in whatever room the page leaves it, the point number and name pinned. -->
 <div class="scroll">
-    <table>
+    <table id="detail">
         <thead>
-        <tr>
-            <th class="c0"></th><th class="c1"></th>
-            <th class="group" data-group="here">From here</th>
-            <th class="group" data-group="leg">Leg from previous point</th>
-            <th class="group" data-group="pol">At the polar speed</th>
-            <th class="group" data-group="cur"></th>
-        </tr>
         <tr>
             <th class="l c0">#</th>
             <th class="l c1">Waypoint</th>
-            <th class="here" data-group="here">BTW</th>
-            <th class="here" data-group="here">DTW nm</th>
-            <th class="leg" data-group="leg">Heading</th>
-            <th class="leg" data-group="leg">Length nm</th>
-            <th class="twa" data-group="leg">TWA</th>
-            <th class="twa side-col" data-group="leg"></th>
-            <th class="twa l" data-group="leg"></th>
-            <th class="pol app" data-group="pol">AWA</th>
-            <th class="pol app" data-group="pol">AWS kn</th>
-            <th class="pol vmg" data-group="pol">VMG kn</th>
-            <th class="pol time" data-group="pol" title="Leg time: the time to sail each leg, hours and minutes">HH:MM</th>
-            <th class="pol eta" data-group="pol" id="etaHeader">ETA</th>
-            <th class="cur" data-group="cur">Set</th>
+            <th class="leg" title="To the point being sailed to, from the boat; to every other, from the point before">BTW</th>
+            <th class="leg" title="To the point being sailed to, from the boat; to every other, from the point before">DTW nm</th>
+            <th class="twa">TWA</th>
+            <th class="twa side-col"></th>
+            <th class="twa l"></th>
+            <th class="pol app">AWA</th>
+            <th class="pol app">AWS kn</th>
+            <th class="pol vmg">VMG kn</th>
+            <th class="pol time" title="Leg time: the time to sail each leg, hours and minutes">HH:MM</th>
+            <th class="pol eta" id="etaHeader">ETA</th>
+            <th class="cur">Set</th>
         </tr>
         </thead>
         <tbody id="rows"></tbody>
-        <tfoot id="foot"></tfoot>
     </table>
 </div>
 
-<div class="panel" id="published"></div>
+<div class="totals" id="lengths"></div>
+<div class="totals" id="totals"></div>
 
 <div id="status"></div>
 
@@ -228,7 +224,10 @@
             const title = sailing ? `${Math.round(100 * sailing.starboard / ((sailing.starboard + sailing.port) || 1))}% of the distance on starboard` : '';
             side = `<span class="side" title="${title}">${side}</span>`;
         }
-        return {angle: `${a}°`, side, kind: kind ? `<span class="sail">${kind}</span>` : ''};
+        // A broad reach, as the plugin has it: sailed straight, not gybed, but somewhere in
+        // there running sails start to pay.
+        const shown = sailing?.broad ? 'broad' : kind;
+        return {angle: `${a}°`, side, kind: shown ? `<span class="sail">${shown}</span>` : ''};
     }
 
     // The TWA's three cells for a row: right-aligned angle, centred tack, then the kind of leg;
@@ -284,11 +283,41 @@
         el.innerHTML = `
             <span><span class="label">Beat</span> <b>${pct(totals.beat)}</b></span>
             <span><span class="label">Reach</span> <b>${pct(totals.reach)}</b></span>
+            <span><span class="label">Broad</span> <b>${pct(totals.broad ?? 0)}</b></span>
             <span><span class="label">Run</span> <b>${pct(totals.run)}</b></span>
             <span class="sep"></span>
             <span><span class="label port">Port</span> <b>${pct(totals.port)}</b></span>
-            <span><span class="label stb">Starboard</span> <b>${pct(totals.starboard)}</b></span>
-            ${totals.time != null ? `<span><span class="label">Time</span> <b>${duration(totals.time)}</b></span>` : ''}`;
+            <span><span class="label stb">Starboard</span> <b>${pct(totals.starboard)}</b></span>`;
+    }
+
+    // The course's time at the polar speed and distance: remaining on the active route, in all
+    // on any other. A time only when every leg it adds up has one.
+    function renderLengths(route) {
+        const el = document.getElementById('lengths');
+        if (!route) { el.innerHTML = ''; return; }
+        const legs = route.rows.filter(r => r.index > 0);
+        const sum = (values) => values.every(v => v != null) ? values.reduce((a, v) => a + v, 0) : null;
+        const totalDistance = legs.length ? sum(legs.map(r => r.legLength)) : null;
+        const totalTime = legs.length ? sum(legs.map(r => r.legSailing?.time)) : null;
+        let remainingTime = null;
+        if (route.active) {
+            const next = route.rows.find(r => r.status === 'next');
+            if (next) remainingTime = sum([next.btwSailing?.time].concat(
+                route.rows.filter(r => r.index > next.index).map(r => r.legSailing?.time)));
+        }
+        // Hours and minutes, with whole days in front past a day: 1d10:20.
+        const time = (t) => {
+            if (t == null) return '--';
+            const days = Math.floor(Math.round(t / 60) / 1440);
+            return (days ? days + 'd' : '') + duration(t - days * 86400);
+        };
+        // On the active route, the time still to sail (the total would include legs already
+        // sailed, at the polar rather than as sailed), and the distance still to sail of the
+        // total; on any other, the totals.
+        const distance = route.active ? nm(route.remaining) + '/' + nm(totalDistance) : nm(totalDistance);
+        el.innerHTML = `<span><span class="label">${route.active ? 'Remaining' : 'Total'}:</span>
+            <b>${time(route.active ? remainingTime : totalTime)},</b>
+            <b>${distance}</b> <span class="label">nm</span></span>`;
     }
 
     // The current relative to a leg, as a blue arrow: up when it is with the leg, down when
@@ -332,6 +361,7 @@
 
     let editTimer = null;
     function edited() {
+        layoutConds();
         clearTimeout(editTimer);
         editTimer = setTimeout(poll, 300);
     }
@@ -340,6 +370,19 @@
         const row = document.getElementById(which);
         row.querySelectorAll('input[type=number]').forEach(i => { i.readOnly = live[which]; });
         row.querySelectorAll('.adj').forEach(b => { b.disabled = live[which]; });
+        layoutConds();
+    }
+
+    // Live, the wind and the current share a line. Set by hand, each takes a line of its own
+    // for its - and + buttons, unless nothing is set at all: the current then just shows its
+    // empty boxes until one is typed into.
+    function layoutConds() {
+        for (const [which, ids] of [['wind', ['twd', 'tws']], ['current', ['set', 'drift']]]) {
+            const empty = ids.every(id => boxValue(id) === null);
+            const row = document.getElementById(which);
+            row.classList.toggle('manual', !live[which] && !empty);
+            row.classList.toggle('empty', !live[which] && empty);
+        }
     }
 
     // The checkbox follows whether a live value is available: without one, it can only be set here.
@@ -372,8 +415,7 @@
     // The columns, or pairs of them, that can be shown or hidden from the menu, and whether
     // each is shown by default. Remembered in this browser.
     const COLUMNS = [
-        {key: 'here', label: 'BTW / DTW from here', shown: false},
-        {key: 'leg', label: 'Leg heading / length', shown: true},
+        {key: 'leg', label: 'BTW / DTW', shown: true},
         {key: 'twa', label: 'TWA, tack and kind of leg', shown: true},
         {key: 'app', label: 'AWA / AWS (with a polar)', shown: true},
         {key: 'vmg', label: 'VMG (with a polar)', shown: true},
@@ -387,27 +429,36 @@
     const isShown = (c) => columnsShown[c.key] ?? c.shown;
 
     function applyColumns() {
-        const table = document.querySelector('table');
+        const table = document.getElementById('detail');
         for (const c of COLUMNS) table.classList.toggle('hide-' + c.key, !isShown(c));
-        fitGroups();
     }
 
     function showColumn(key, on) {
         columnsShown[key] = on;
         try { localStorage.setItem(COLUMNS_KEY, JSON.stringify(columnsShown)); } catch (e) {}
         applyColumns();
+        fitTable();
     }
 
-    // Each group heading spans the columns of its group still shown, and goes when none are.
-    function fitGroups() {
-        const headings = [...document.querySelectorAll('thead tr:last-child th[data-group]')];
-        document.querySelectorAll('th.group[data-group]').forEach(group => {
-            const shown = headings.filter(h => h.dataset.group === group.dataset.group
-                && getComputedStyle(h).display !== 'none').length;
-            group.colSpan = Math.max(shown, 1);
-            group.style.display = shown ? '' : 'none';
-        });
+    // The detail table keeps its landscape size in a narrow window for as long as the point
+    // and its BTW, DTW and TWA with the kind of leg still fit across it: only then does it
+    // shrink, just enough to keep them in view. The columns after them scroll off to the right.
+    function fitTable() {
+        const table = document.getElementById('detail');
+        const room = table.parentElement.clientWidth;
+        table.style.fontSize = '';
+        const kept = [...table.querySelectorAll('thead th')]
+            .filter(th => !th.classList.contains('pol') && !th.classList.contains('cur') && th.offsetWidth > 0);
+        const reach = () => Math.max(...kept.map(th => th.offsetLeft + th.offsetWidth));
+        // Twice: the widths are nearly, not exactly, in proportion to the font size.
+        for (let i = 0; i < 2; i++) {
+            const needed = reach();
+            if (!(needed > room)) break;
+            const size = parseFloat(getComputedStyle(table).fontSize) * room / needed;
+            table.style.fontSize = size.toFixed(2) + 'px';
+        }
     }
+    window.addEventListener('resize', fitTable);
 
     function toggleMenu(event) {
         event.stopPropagation();
@@ -458,13 +509,80 @@
         }
     }
 
+    // A route keeps its own copy of each point's position, which is what is navigated to.
+    // When a point's waypoint has moved since, put the route's copy where the waypoint is now:
+    // one point (its index as sailed), or with null every point that has moved. Through the
+    // server's resources API, so it needs a login with write access.
+    const RESOURCES = '/signalk/v2/api/resources';
+    async function updateMoved(index) {
+        if (!shown) return;
+        const moved = shown.rows.filter(r => r.moved != null && (index === null || r.index === index));
+        if (!moved.length) return;
+        const routeName = shown.name ?? 'the route';
+        const what = moved.length === 1
+            ? `point ${moved[0].index + 1}${moved[0].name ? ' (' + moved[0].name + ')' : ''} of ${routeName} to where its waypoint is now, ${dist(moved[0].moved)} away`
+            : `${moved.length} points of ${routeName} to where their waypoints are now`;
+        if (!confirm(`Move ${what}?`)) return;
+        try {
+            const get = async (path) => {
+                const res = await fetch(RESOURCES + path, {credentials: 'same-origin'});
+                if (!res.ok) throw new Error(path + ': HTTP ' + res.status);
+                return res.json();
+            };
+            const route = await get('/routes/' + encodeURIComponent(shown.id));
+            const coords = route.feature.geometry.coordinates;
+            const meta = route.feature.properties?.coordinatesMeta || [];
+            for (const r of moved) {
+                // The rows are in the order sailed, which is reversed on a reversed route.
+                const i = shown.reverse ? coords.length - 1 - r.index : r.index;
+                const href = meta[i]?.href;
+                if (typeof href !== 'string' || !href.includes('/waypoints/')) continue;
+                const waypoint = await get('/waypoints/' + href.split('/').pop());
+                const at = waypoint?.feature?.geometry?.coordinates;
+                if (Array.isArray(at) && at.length >= 2) coords[i] = [at[0], at[1]];
+            }
+            if (typeof route.distance === 'number') route.distance = Math.round(routeLength(coords));
+            delete route.timestamp;
+            delete route.$source;
+            const res = await fetch(RESOURCES + '/routes/' + encodeURIComponent(shown.id), {
+                method: 'PUT', credentials: 'same-origin',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify(route),
+            });
+            if (!res.ok) throw new Error(res.status === 401 || res.status === 403
+                ? 'log in with write access to change the route' : 'HTTP ' + res.status);
+            document.getElementById('status').textContent = '';
+            // The active route's point being sailed to is read from the route when it is set:
+            // set it again, so the course follows the point as it is now.
+            const next = shown.active ? shown.rows.find(r => r.status === 'next') : null;
+            if (next) await courseRequest('PUT', '/activeRoute/pointIndex', {value: next.index});
+        } catch (err) {
+            document.getElementById('status').textContent = 'Failed to update the route: ' + err.message;
+        }
+        poll();
+    }
+
+    // A route's length along its points, in metres, on a sphere.
+    function routeLength(coords) {
+        const R = 6371000, rad = Math.PI / 180;
+        let total = 0;
+        for (let i = 1; i < coords.length; i++) {
+            const [lon1, lat1] = coords[i - 1], [lon2, lat2] = coords[i];
+            const a = Math.sin((lat2 - lat1) * rad / 2) ** 2
+                + Math.cos(lat1 * rad) * Math.cos(lat2 * rad) * Math.sin((lon2 - lon1) * rad / 2) ** 2;
+            total += 2 * R * Math.asin(Math.sqrt(a));
+        }
+        return total;
+    }
+
     function advance(step) {
         if (shown?.active) courseRequest('PUT', '/activeRoute/nextPoint', {value: step});
     }
 
     function renderButtons(data) {
         const route = data.route;
-        shown = route ? {id: selected ?? data.activeId, active: route.active, rows: route.rows} : null;
+        shown = route ? {id: selected ?? data.activeId, active: route.active, reverse: !!route.reverse,
+            name: route.name, rows: route.rows} : null;
         const activate = document.getElementById('activate');
         activate.hidden = !route;
         activate.textContent = route?.active ? 'Deactivate' : 'Activate';
@@ -526,37 +644,33 @@
             document.getElementById('drift').value = data.current ? (data.current.drift / 0.514444).toFixed(1) : '';
         }
         const current = currentInUse(data);
+        layoutConds();
 
         const route = data.route;
         const tbody = document.getElementById('rows');
-        document.querySelector('table').classList.toggle('has-current', !!current);
+        document.getElementById('detail').classList.toggle('has-current', !!current);
         const polar = !!route && route.rows.some(r => r.legSailing?.time != null || r.btwSailing?.time != null);
-        document.querySelector('table').classList.toggle('has-polar', polar);
-        fitGroups();
+        document.getElementById('detail').classList.toggle('has-polar', polar);
         if (!route) {
-            document.getElementById('routeState').textContent = data.nextPoint.length ? 'no route: current point below' : 'no route';
-            document.getElementById('remaining').textContent = '--';
             tbody.innerHTML = '';
-            document.getElementById('foot').innerHTML = '';
+            renderLengths(null);
             renderTotals(null);
         } else {
             renderTotals(route.totals);
             const next = route.rows.find(r => r.status === 'next');
-            document.getElementById('routeState').textContent = route.active
-                ? `to point ${next ? next.index + 1 : '?'} of ${route.rows.length}${route.reverse ? ', reversed' : ''}`
-                : 'not active';
-            document.getElementById('remaining').textContent = dist(route.remaining);
+            renderLengths(route);
             const etas = arrivals(route);
             document.getElementById('etaHeader').textContent = route.active ? 'ETA' : 'Time';
             // The polar's figures for the leg; on the point being sailed to, from here instead.
-            const fromBoat = (r) => r.status === 'next' && r.btwTwa != null;
-            const pol = (r, f) => f(fromBoat(r) ? r.btwSailing : r.legSailing);
+            // BTW and DTW from the boat whenever its position is known; the TWA and polar
+            // figures too when the wind is.
+            const fromBoat = (r) => r.status === 'next' && r.btw != null;
+            const pol = (r, f) => f(fromBoat(r) && r.btwTwa != null ? r.btwSailing : r.legSailing);
+            const movedCount = route.rows.filter(r => r.moved != null).length;
             tbody.innerHTML = route.rows.map(r => `
-                <tr class="${r.status ?? ''}${fromBoat(r) ? ' from-boat' : ''}">
+                <tr class="${r.status ?? ''}${fromBoat(r) ? ' from-boat' : ''}${next && r.index === next.index + 1 ? ' after' : ''}">
                     <td class="l c0">${r.index + 1}</td>
-                    <td class="l name c1">${r.name ?? '<span class="dim">unnamed</span>'}${r.moved != null ? `<span class="moved">waypoint moved ${dist(r.moved)}</span>` : ''}</td>
-                    <td class="here">${deg(r.btw)}</td>
-                    <td class="here">${nm(r.dtw)}</td>
+                    <td class="l name c1">${r.name ?? '<span class="dim">unnamed</span>'}${r.moved != null ? `<span class="moved">waypoint moved ${dist(r.moved)}<a href="#" onclick="updateMoved(${r.index}); return false;" title="Move this point of the route to where its waypoint is now">update</a>${movedCount > 1 ? `<a href="#" onclick="updateMoved(null); return false;" title="Move every moved point of the route to where its waypoint is now">all</a>` : ''}</span>` : ''}</td>
                     <td class="leg">${deg(fromBoat(r) ? r.btw : r.legHeading)}</td>
                     <td class="leg">${nm(fromBoat(r) ? r.dtw : r.legLength)}</td>
                     ${twaCells(r)}
@@ -567,46 +681,9 @@
                     <td class="pol eta">${etas[r.index] ?? '--'}</td>
                     <td class="cur">${currentArrow(current, r)}</td>
                 </tr>`).join('');
-
-            // The totals of the length and time columns, of the figures shown in them: the
-            // time only when every leg has one.
-            const legs = route.rows.map(r => ({
-                length: fromBoat(r) ? r.dtw : r.legLength,
-                time: pol(r, l => l?.time),
-            })).filter(l => l.length != null);
-            const totalLength = legs.length ? legs.reduce((sum, l) => sum + l.length, 0) : null;
-            const totalTime = legs.length && legs.every(l => l.time != null)
-                ? legs.reduce((sum, l) => sum + l.time, 0) : null;
-            document.getElementById('foot').innerHTML = `
-                <tr>
-                    <td class="l c0"></td>
-                    <td class="l name c1">Total</td>
-                    <td class="here"></td><td class="here"></td>
-                    <td class="leg"></td>
-                    <td class="leg">${nm(totalLength)}</td>
-                    <td class="twa"></td><td class="twa side-col"></td><td class="twa l kind"></td>
-                    <td class="pol app"></td><td class="pol app"></td>
-                    <td class="pol vmg"></td>
-                    <td class="pol time">${totalTime != null ? duration(totalTime) : '--'}</td>
-                    <td class="pol eta"></td>
-                    <td class="cur"></td>
-                </tr>`;
+            fitTable();
         }
 
-        // The point being sailed to, from the Course API or a plotter over NMEA, and the leg after
-        // it, from the plugin's navigation.racing.nextLeg* paths.
-        const point = data.nextPoint[0];
-        const twaTo = (bearing) => bearing != null && data.twd != null
-            ? twa(((rad2deg(data.twd) - rad2deg(bearing)) % 360 + 540) % 360 - 180) : '--';
-        const pointRow = (label, title, bearing, distance, angle) =>
-            `<tr title="${title}"><th>${label}</th><td>${deg(rad2deg(bearing))}</td><td>${dist(distance)}</td><td>${angle}</td></tr>`;
-        document.getElementById('published').innerHTML =
-            '<table class="points"><tr><th></th><th>BTW</th><th>DTW</th><th>TWA</th></tr>' +
-            pointRow('Current', point ? `The point being sailed to, from ${point.label} (${point.source ?? 'unknown source'})` : 'No point being sailed to',
-                point?.bearing ?? null, point?.distance ?? null, twaTo(point?.bearing ?? null)) +
-            pointRow('Next', 'The leg after the point being sailed to, from the plugin',
-                data.nextLeg.heading, data.nextLeg.length, twa(rad2deg(data.nextLeg.twa))) +
-            '</table>';
     }
 
     async function poll() {

@@ -1,6 +1,14 @@
 ## 2.0.3 (not released yet)
- + Webapp: COURSE page totals under the leg length and leg time columns
  + Webapp: COURSE page routes listed by name
+ + Webapp: COURSE page: a reach deeper than 120° TWA is shown as broad, with its own share of the time, and the leg after the
+   point being sailed to is lightly highlighted
+ + Webapp: COURSE page: a moved waypoint's flag has an update link, moving the route's copy of
+   the point to where the waypoint is now
+ + Webapp: COURSE page laid out afresh, one window high: the route; the wind and current, on one
+   line when both are live; the table scrolling in the room left, BTW / DTW to the point being
+   sailed to from the boat and point to point for the rest; time remaining and distance remaining / total;
+   then the beat, reach and run shares. The Current / Next summary and the From here columns,
+   which repeated the table, are gone
  + Webapp: START line view framed afresh: as large as the boat, its legs and the near end of the
    line allow, the line along the top or bottom edge, zooming in steps and holding still between
 

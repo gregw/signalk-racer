@@ -277,6 +277,18 @@ describe('legSailing', () => {
         expect(legSailing(30, 1000, {...angles, speedAt: () => 3})).toMatchObject({awa: null, aws: null});
     });
 
+    test('a reach deeper than 120° is broad, and counted on its own', () => {
+        const speedAt = () => 2;
+        expect(legSailing(120, 1000, {...angles, speedAt})).toMatchObject({kind: 'reach', broad: false});
+        const deep = legSailing(-125, 1000, {...angles, beatAngle: 40, gybeAngle: 150, speedAt});
+        expect(deep).toMatchObject({kind: 'reach', broad: true});
+        // Beyond the gybe angle it is a run, never broad.
+        expect(legSailing(170, 1000, {...angles, beatAngle: 40, gybeAngle: 150, speedAt})).toMatchObject({kind: 'run', broad: false});
+        const totals = sailingTotals([deep, legSailing(90, 1000, {...angles, speedAt})]);
+        expect(totals.broad).toBeCloseTo(0.5, 6);
+        expect(totals.reach).toBeCloseTo(0.5, 6);
+    });
+
     test('totals the fractions of the time on each kind of leg and tack', () => {
         const speedAt = () => 2;
         const totals = sailingTotals([
@@ -284,7 +296,8 @@ describe('legSailing', () => {
             legSailing(90, 1000, {...angles, speedAt}),
             legSailing(-90, 1000, {...angles, speedAt}),
         ]);
-        expect(totals.beat + totals.reach + totals.run).toBeCloseTo(1, 6);
+        expect(totals.beat + totals.reach + totals.broad + totals.run).toBeCloseTo(1, 6);
+        expect(totals.broad).toBe(0);
         expect(totals.port + totals.starboard).toBeCloseTo(1, 6);
         expect(totals.port).toBeCloseTo(0.5, 6);
         expect(totals.run).toBe(0);

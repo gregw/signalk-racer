@@ -15,6 +15,9 @@ function signedDegrees(deg) {
     return ((deg % 360) + 540) % 360 - 180;
 }
 
+// TWA, degrees, beyond which a reach is a broad reach.
+const BROAD_REACH = 120;
+
 /**
  * How a leg is sailed in a steady wind: a beat when its TWA is within the tack (beat) angle,
  * a run when beyond the gybe angle, otherwise a reach. A beat or run is sailed as two tacks
@@ -27,7 +30,7 @@ function signedDegrees(deg) {
  * @param {?number} [options.gybeAngle] Gybe angle, degrees off the wind.
  * @param {?function(number): ?number} [options.speedAt] Boat speed, m/s, at a TWA in radians.
  * @param {?number} [options.tws] True wind speed, m/s, for the apparent wind.
- * @returns {{kind: string, side: ?string, balance: number, starboard: number, port: number,
+ * @returns {{kind: string, broad: boolean, side: ?string, balance: number, starboard: number, port: number,
  *   starboardTime: number, portTime: number, timed: boolean, time: ?number, vmg: ?number,
  *   stw: ?number, sailedTwa: number, awa: ?number, aws: ?number}} `side` is the favoured tack,
  *   `balance` how much it is favoured: 1 on one tack only, 0 when even. Distances sailed in
@@ -38,6 +41,8 @@ function signedDegrees(deg) {
  */
 function legSailing(twa, length, {beatAngle = null, gybeAngle = null, speedAt = null, tws = null} = {}) {
     const off = Math.abs(twa);
+    // A reach deeper than BROAD_REACH: still sailed straight, but where running sails may pay.
+    const broad = off > BROAD_REACH;
     const beat = Number.isFinite(beatAngle) ? beatAngle : DEFAULT_BEAT;
     const gybe = Number.isFinite(gybeAngle) ? gybeAngle : DEFAULT_GYBE;
     const kind = off < beat ? 'beat' : off > gybe ? 'run' : 'reach';
@@ -74,6 +79,7 @@ function legSailing(twa, length, {beatAngle = null, gybeAngle = null, speedAt = 
     }
     return {
         kind,
+        broad: kind === 'reach' && broad,
         side,
         balance: total > 0 ? Math.abs(starboard - port) / total : 0,
         starboard,
@@ -147,11 +153,11 @@ function tackAngles({beatAngle = null, gybeAngle = null, polarAngles: given = nu
  * whole, from the legs' sailing.
  */
 function sailingTotals(legs) {
-    const sums = {beat: 0, reach: 0, run: 0, port: 0, starboard: 0};
+    const sums = {beat: 0, reach: 0, broad: 0, run: 0, port: 0, starboard: 0};
     let timed = legs.length > 0;
     for (const leg of legs) {
         const time = leg.starboardTime + leg.portTime;
-        sums[leg.kind] += time;
+        sums[leg.broad ? 'broad' : leg.kind] += time;
         sums.starboard += leg.starboardTime;
         sums.port += leg.portTime;
         timed = timed && leg.timed;
@@ -160,7 +166,8 @@ function sailingTotals(legs) {
     if (!(total > 0)) return null;
     const fraction = (v) => v / total;
     return {
-        beat: fraction(sums.beat), reach: fraction(sums.reach), run: fraction(sums.run),
+        // A broad reach is counted on its own, not as a reach.
+        beat: fraction(sums.beat), reach: fraction(sums.reach), broad: fraction(sums.broad), run: fraction(sums.run),
         port: fraction(sums.port), starboard: fraction(sums.starboard),
         // Time at the polar speeds, or, without a polar, the distance sailed.
         timed,
