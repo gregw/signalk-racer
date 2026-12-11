@@ -1,6 +1,8 @@
 ## 2.0.3 (not released yet)
  + Webapp: COURSE page totals under the leg length and leg time columns
  + Webapp: COURSE page routes listed by name
+ + Webapp: START line view framed afresh: as large as the boat, its legs and the near end of the
+   line allow, the line along the top or bottom edge, zooming in steps and holding still between
 
 ## 2.0.2 Line view tidy
  + Webapp: the START line view draws the COG/SOG line from the CCRP, under the hull

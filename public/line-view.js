@@ -20,11 +20,13 @@
     // the width tracks its aspect so the drawing fills it undistorted.
     const VB_HEIGHT = 260;      // the least height of the viewBox...
     const MIN_WIDTH = 400;      // ...and the least width: the other follows the box's aspect
-    const TOP_BAND = 26;        // kept clear at the top, as the widget keeps it for its title
+    const TOP_BAND = 26;        // kept clear at the top for the boat and legs
     const BOTTOM_MARGIN = 26;   // the line never enters the bottom 10%
     const MARGIN = 28;
     const LABEL_FONT = 28.8;
-    const LABEL_HEADROOM = 56;  // room above the line for its label
+    // Room above the line for its label: the label's height, sitting just above the line,
+    // up to just under the top of the drawing.
+    const LABEL_HEADROOM = Math.ceil(LABEL_FONT * 1.25) + 4;
     const LEG_FONT = 22.5;      // the approach legs' dimension labels
     const END_METRES = 10;      // both ends are taken to be 10m objects...
     const END_EXAGGERATION = 2; // ...drawn at this multiple so they stay legible
@@ -32,10 +34,15 @@
     const DEFAULT_BOAT_METRES = 10;
     const HULL_BEAM_RATIO = 0.36;
     const MIN_HULL_DISPLAY_UNITS = 20;
-    // Boat lengths of line the fit keeps in frame before it will zoom in any further.
-    const LINE_IN_FRAME_LENGTHS = 10;
+    // Boat lengths of line kept in frame from its nearer end, however close the zoom.
+    const LINE_RUN_LENGTHS = 5;
+    // The scale moves in steps of this; it zooms in only when the content would fit a
+    // step further in with this to spare.
+    const ZOOM_STEP = 1.25;
+    const ZOOM_IN_SPARE = 1.05;
+    // How far, as a fraction of the drawing, a held frame may drift from its best placing.
+    const REPAN = 0.15;
     const MIN_EFFECTIVE_VMG = 0.514444;  // one knot, as the plugin floors it
-    const VIEW_SMOOTHING = 25;  // percent of the height the view may drift before re-fitting
     // How old the last fix may be and still judge the gun, when the position is lost by then.
     const LAST_FIX_AT_GUN_MS = 15000;
 
@@ -135,9 +142,6 @@
         let H = VB_HEIGHT;      // the viewBox height, as last rendered
         let frame = null;
         let frameKey = null;
-        // The exact fit the held frame was made from. Drift is measured against this,
-        // since a frame that had to grow is held deliberately larger than its own fit.
-        let frameIdeal = null;
 
         // Whether the countdown reached zero with the boat behind the line. Latched,
         // because by the time it is worth showing nothing in the live data says so any
@@ -147,13 +151,18 @@
         let countdownSeen = false;
         let lastBoatSide = null;
 
-        /** How far the drawn boat reaches from its fix, in metres, with room to spare: the fix is the CCRP. */
+        /** The boat's length overall, in metres. */
         function boatReach(nav) {
             return nav.boatLength || DEFAULT_BOAT_METRES;
         }
 
-        function bandTop() { return TOP_BAND + LABEL_HEADROOM; }
-        function bandBottom() { return H - BOTTOM_MARGIN; }
+        // The drawing area, in viewBox units: the margins are kept clear, and are room
+        // enough for a hull drawn larger than true.
+        function areaTop() { return TOP_BAND; }
+        function areaBottom() { return H - BOTTOM_MARGIN; }
+        function areaWidth(W) { return W - 2 * MARGIN; }
+        function areaHeight() { return areaBottom() - areaTop(); }
+        function centreY() { return (areaTop() + areaBottom()) / 2; }
 
         /** The end of the line the boat is nearer to, as a distance along the line. */
         function nearestEnd(geo, a) {
@@ -161,110 +170,111 @@
         }
 
         /**
-         * Fit the boat and the nearer end of the line, with the boat's drawn size allowed
-         * for. The far end is let go when holding it would cost scale, but a run of at
-         * least LINE_IN_FRAME_LENGTHS boat lengths of line is always kept, and any width
-         * the scale leaves spare is spent reaching towards the far end.
+         * What must be in frame, as a box in the line's coordinates (metres): the hull, the
+         * approach legs, the nearer end of the line and LINE_RUN_LENGTHS boat lengths of
+         * the line from it towards the far end; or, without a boat, the whole line.
          */
-        function fitFrame(nav, geo, W) {
-            const yMin = bandTop(), yMax = bandBottom();
+        function contentBox(nav, geo) {
             const boat = geo.boat;
-            const pad = boat ? boatReach(nav) : 0;
-
-            const ends = boat ? [nearestEnd(geo, boat.a)] : [0, geo.length];
-            let minA = Math.min.apply(null, ends.concat([boat ? boat.a - pad : 0]));
-            let maxA = Math.max.apply(null, ends.concat([boat ? boat.a + pad : geo.length]));
-            const minC = Math.min(0, boat ? boat.c - pad : 0);
-            // The depth the boat approaches the zone from is in frame too.
-            const depth = boat ? approachDepth(nav, geo) : 0;
-            const maxC = Math.max(0, boat ? boat.c + pad : 0, boat ? depth + pad / 2 : 0);
-
-            // Keep a usable run of the line itself in frame, measured on the line.
-            const wanted = Math.min(LINE_IN_FRAME_LENGTHS * boatReach(nav), geo.length);
-            const visibleLo = Math.max(minA, 0), visibleHi = Math.min(maxA, geo.length);
-            if (visibleHi - visibleLo < wanted) {
-                const middle = (visibleLo + visibleHi) / 2;
-                let lo = middle - wanted / 2, hi = middle + wanted / 2;
-                if (lo < 0) { hi -= lo; lo = 0; }
-                if (hi > geo.length) { lo = Math.max(0, lo - (hi - geo.length)); hi = geo.length; }
-                minA = Math.min(minA, lo);
-                maxA = Math.max(maxA, hi);
-            }
-
-            // Keeps the across axis from collapsing when the boat sits on the line.
-            const spanA = Math.max(maxA - minA, 1);
-            const spanC = Math.max(maxC - minC, spanA * 0.35);
-            const scale = Math.min((W - 2 * MARGIN) / spanA, (yMax - yMin) / spanC);
-
-            // Spend the width the chosen scale left over on the line, towards the far end.
-            // The scale is not recomputed: this is room already bought and standing empty.
-            if (boat) {
-                const spare = (W - 2 * MARGIN) / scale - (maxA - minA);
-                if (spare > 0) {
-                    const far = nearestEnd(geo, boat.a) === 0 ? geo.length : 0;
-                    if (far > maxA) maxA = Math.min(far, maxA + spare);
-                    else if (far < minA) minA = Math.max(far, minA - spare);
-                }
-            }
-
-            return {scale: scale, midA: (minA + maxA) / 2, midC: (minC + maxC) / 2};
-        }
-
-        function place(f, W, a, c) {
+            if (!boat) return {minA: 0, maxA: geo.length, minC: 0, maxC: 0};
+            const half = boatReach(nav) / 2;
+            const as = [boat.a - half, boat.a + half], cs = [0, boat.c - half, boat.c + half];
+            const path = approachPath(nav, geo);
+            as.push(path.a, path.cornerA);
+            cs.push(path.c, path.depth);
+            const end = nearestEnd(geo, boat.a);
+            const run = Math.min(LINE_RUN_LENGTHS * boatReach(nav), geo.length);
+            as.push(end, end === 0 ? run : geo.length - run);
             return {
-                x: W / 2 - (a - f.midA) * f.scale,
-                y: (bandTop() + bandBottom()) / 2 + (c - f.midC) * f.scale
+                minA: Math.min.apply(null, as), maxA: Math.max.apply(null, as),
+                minC: Math.min.apply(null, cs), maxC: Math.max.apply(null, cs),
             };
         }
 
         /**
-         * How far re-fitting would shift the drawing, as a fraction of its height,
-         * measured at the end being kept in frame and at the boat.
+         * The largest scale the content fits the drawing at, with room for the line's
+         * label above the line.
          */
-        function frameDrift(held, ideal, geo, W) {
-            const marks = geo.boat ? [nearestEnd(geo, geo.boat.a), geo.boat.a] : [0, geo.length];
-            let worst = 0;
-            marks.forEach(function (a) {
-                const from = place(held, W, a, 0), to = place(ideal, W, a, 0);
-                worst = Math.max(worst, Math.hypot(from.x - to.x, from.y - to.y));
-            });
-            return worst / Math.max(bandBottom() - bandTop(), 1);
+        function fitScale(box, W) {
+            const spanA = Math.max(box.maxA - box.minA, 1e-6);
+            const spanC = box.maxC - box.minC;
+            let scale = areaWidth(W) / spanA;
+            if (spanC > 0) scale = Math.min(scale, areaHeight() / spanC);
+            // The line at c = 0, and the label above it: everything below the line, and
+            // the label, in the height.
+            if (box.maxC > 0) scale = Math.min(scale, (areaBottom() - LABEL_HEADROOM) / box.maxC);
+            return scale;
         }
 
-        function boatFitsIn(nav, f, geo, W) {
-            const boat = geo.boat;
-            if (!boat) return true;
-            const p = place(f, W, boat.a, boat.c);
-            const r = boatReach(nav) * f.scale;
-            return p.x - r >= 2 && p.x + r <= W - 2
-                && p.y - r >= TOP_BAND && p.y + r <= bandBottom();
+        /**
+         * The frame at a scale, placed as the content asks: spare width shows more of the
+         * line towards its far end; spare height puts the line at its edge of the drawing
+         * - the top when the boat is behind it, the bottom when the boat is over - and
+         * leaves the room beyond the boat.
+         */
+        function placeFrame(nav, geo, box, scale, k, W) {
+            let lo = box.minA, hi = box.maxA;
+            const spare = areaWidth(W) / scale - (hi - lo);
+            if (spare > 0 && geo.boat) {
+                const far = nearestEnd(geo, geo.boat.a) === 0 ? geo.length : 0;
+                if (far > hi) hi = Math.min(far, hi + spare);
+                else if (far < lo) lo = Math.max(far, lo - spare);
+            }
+            const midA = (lo + hi) / 2;
+
+            // sy(c) = centreY() + (c - midC) * scale
+            let midC;
+            if (!geo.boat) {
+                midC = 0;
+            } else if (box.minC >= 0) {
+                // The line on top, with its label above it reaching to the top.
+                midC = (centreY() - LABEL_HEADROOM) / scale;
+            } else {
+                // Over the line: the bottom of the content at the bottom of the drawing.
+                midC = box.maxC - (areaBottom() - centreY()) / scale;
+            }
+            return {scale: scale, k: k, midA: midA, midC: midC};
         }
 
-        /** The line must stay clear of the bottom, however long the frame is held. */
-        function lineFitsIn(f) {
-            const lineY = (bandTop() + bandBottom()) / 2 - f.midC * f.scale;
-            return lineY >= bandTop() && lineY <= bandBottom();
+        /** Whether the content, and the line's label, are inside a frame. */
+        function contentInside(f, box, W) {
+            const x = function (a) { return W / 2 - (a - f.midA) * f.scale; };
+            const y = function (c) { return centreY() + (c - f.midC) * f.scale; };
+            const slack = 0.5;
+            return x(box.maxA) >= MARGIN - slack && x(box.minA) <= W - MARGIN + slack
+                && y(box.minC) >= areaTop() - slack && y(box.maxC) <= areaBottom() + slack
+                && y(0) - LABEL_HEADROOM >= -slack;
         }
 
+        /**
+         * The frame to draw in. The scale moves in steps of ZOOM_STEP: out at once when
+         * the content no longer fits, in only when it fits a step further in with
+         * ZOOM_IN_SPARE to spare. At a steady scale the frame is held, so the boat is seen
+         * to move against a still line, until the content would leave it or the frame
+         * has drifted from where placeFrame would put it by more than REPAN of the
+         * drawing; every change of scale places it afresh.
+         */
         function updateFrame(nav, geo, W) {
             const key = W + '|' + H + '|' + geo.length.toFixed(1);
-            const tolerance = VIEW_SMOOTHING / 100;
             // A lost fix takes the boat away, not the line: hold the frame it was last
             // seen in rather than zooming out to the line and straight back in.
             if (!geo.boat && frame && key === frameKey) return frame;
 
-            const ideal = fitFrame(nav, geo, W);
-            if (!frame || key !== frameKey
-                || frameDrift(frameIdeal || frame, ideal, geo, W) > tolerance
-                || !lineFitsIn(frame)
-                || !boatFitsIn(nav, frame, geo, W)) {
-                // Overshoot a growth by the tolerance, so an approach does not stutter
-                // through a re-fit on every other update. Shrinking is not overshot.
-                const grow = frame && ideal.scale < frame.scale;
-                frame = grow
-                    ? {scale: ideal.scale / (1 + tolerance), midA: ideal.midA, midC: ideal.midC}
-                    : ideal;
-                frameIdeal = ideal;
+            const box = contentBox(nav, geo);
+            const best = fitScale(box, W);
+            const stepFor = function (scale) { return Math.floor(Math.log(scale) / Math.log(ZOOM_STEP) + 1e-9); };
+            let k;
+            if (!frame || key !== frameKey) k = stepFor(best);
+            else if (Math.pow(ZOOM_STEP, frame.k) > best) k = stepFor(best);
+            else if (best >= Math.pow(ZOOM_STEP, frame.k + 1) * ZOOM_IN_SPARE) k = stepFor(best / ZOOM_IN_SPARE);
+            else k = frame.k;
+
+            const ideal = placeFrame(nav, geo, box, Math.pow(ZOOM_STEP, k), k, W);
+            if (!frame || key !== frameKey || k !== frame.k
+                || !contentInside(frame, box, W)
+                || Math.abs(ideal.midA - frame.midA) * ideal.scale > REPAN * areaWidth(W)
+                || Math.abs(ideal.midC - frame.midC) * ideal.scale > REPAN * areaHeight()) {
+                frame = ideal;
                 frameKey = key;
             }
             return frame;
@@ -474,11 +484,39 @@
 
         /**
          * The depth behind the line the boat sails its along leg and its final leg from:
-         * the measuring point's own depth, or deeper by the leg back away from the line.
+         * the final leg's own length, so the legs end on the line whatever small
+         * difference there is between the plugin's distances and this drawing's flat
+         * projection; with no final leg, the line itself after a leg back to it, or else
+         * the measuring point's own depth.
          */
         function approachDepth(nav, geo) {
-            const away = legsOf(nav).awayFromLine;
-            return geo.point.c + (away ? away.distance : 0);
+            const legs = legsOf(nav);
+            if (legs.toLine) return legs.toLine.distance;
+            if (legs.awayFromLine) return 0;
+            return geo.point.c;
+        }
+
+        /**
+         * The approach legs in the line's coordinates, as published: from the measuring
+         * point (a, c), back to the depth, along to cornerA, and up to the line.
+         */
+        function approachPath(nav, geo) {
+            const point = geo.point;
+            const a = point.a, c = point.c;
+            const published = legsOf(nav);
+            const away = published.awayFromLine, along = published.alongLine;
+            const toZone = along ? along.distance : 0;
+            const towardsStb = !!along && along.towards === 'stb';
+            return {
+                a: a, c: c,
+                ocs: nav.startApproach ? !!nav.startApproach.ocs : c < 0,
+                retreat: away ? away.distance : 0,
+                depth: approachDepth(nav, geo),
+                toZone: toZone,
+                towardsStb: towardsStb,
+                cornerA: toZone > 0 ? (towardsStb ? a - toZone : a + toZone) : a,
+                across: published.toLine,
+            };
         }
 
         /**
@@ -489,16 +527,10 @@
          * along it into the start VMG zone, then up to the line.
          */
         function buildApproach(nav, geo, sx, sy, scale, W) {
-            const point = geo.point;
-            const a = point.a, c = point.c;
-            const published = legsOf(nav);
-            const away = published.awayFromLine, along = published.alongLine, across = published.toLine;
-            const ocs = nav.startApproach ? !!nav.startApproach.ocs : c < 0;
-            const retreat = away ? away.distance : 0;
-            const depth = approachDepth(nav, geo);
-            const toZone = along ? along.distance : 0;
-            const towardsStb = along && along.towards === 'stb';
-            const cornerA = toZone > 0 ? (towardsStb ? a - toZone : a + toZone) : a;
+            const path = approachPath(nav, geo);
+            const a = path.a, c = path.c, depth = path.depth, cornerA = path.cornerA;
+            const retreat = path.retreat, toZone = path.toZone, towardsStb = path.towardsStb;
+            const across = path.across, ocs = path.ocs;
 
             const parallelName = towardsStb ? 'toStbEnd' : 'toPortEnd';
             const parallel = effectiveVmg(nav, nav.effVmgAlongLine, parallelName, geo.bearing);
@@ -586,7 +618,7 @@
             if (geo && geo.boat) geo.point = measuringPoint(nav, geo);
             watchGun(nav, geo);
             if (!geo) {
-                frame = frameKey = frameIdeal = null;
+                frame = frameKey = null;
                 svg.innerHTML = '<text x="' + (W / 2) + '" y="' + (H / 2)
                     + '" text-anchor="middle" fill="' + COLOUR.guide
                     + '" font-size="16">No start line set</text>';
@@ -596,7 +628,7 @@
             const f = updateFrame(nav, geo, W);
             const scale = f.scale;
             const sx = function (a) { return W / 2 - (a - f.midA) * scale; };
-            const sy = function (c) { return (bandTop() + bandBottom()) / 2 + (c - f.midC) * scale; };
+            const sy = function (c) { return centreY() + (c - f.midC) * scale; };
             const portX = sx(geo.length), stbX = sx(0), lineY = sy(0);
             const boat = geo.boat;
             // Over the line, as the plugin has it: any point of the hull on the course side.
