@@ -123,7 +123,7 @@ describe('racer line view from the hull', () => {
         expect(Math.abs(drawn.bow[1] - lineY(svg))).toBeGreaterThan(Math.abs(drawn.portStern[1] - lineY(svg)));
     });
 
-    test('the course is drawn from the drawn bow, however much the hull is enlarged', async () => {
+    test('the course is drawn from the drawn CCRP, under the hull, however much it is enlarged', async () => {
         // 500m behind the line, sailing away: the hull is drawn well over true size, about
         // its stern corner.
         const nav = await published({
@@ -140,7 +140,13 @@ describe('racer line view from the hull', () => {
         const svg = render(nav);
         const course = /<line x1="([^"]+)" y1="([^"]+)"[^>]*stroke-linecap="round"><title>/.exec(svg);
         expect(course).not.toBeNull();
-        expect(near([Number(course[1]), Number(course[2])], hull(svg).bow)).toBeLessThan(0.2);
+        // The CCRP is midway between the bow and the middle of the transom.
+        const h = hull(svg);
+        const ccrp = [(h.bow[0] + (h.portStern[0] + h.starboardStern[0]) / 2) / 2,
+            (h.bow[1] + (h.portStern[1] + h.starboardStern[1]) / 2) / 2];
+        expect(near([Number(course[1]), Number(course[2])], ccrp)).toBeLessThan(0.2);
+        // Drawn before the hull, so the hull is over it.
+        expect(svg.indexOf('stroke-linecap="round"><title>')).toBeLessThan(svg.indexOf('<title>SOG'));
     });
 
     test('an end just pinged: the bow is drawn on the line', async () => {

@@ -674,9 +674,9 @@
                         + (cy + hv.y * fwd + py * stbd).toFixed(1);
                 };
 
-                // The current course from the drawn bow, run out to where the boat gets to
-                // at the gun.
-                const bx = cx + hv.x * hull / 2, by = cy + hv.y * hull / 2;
+                // The current course from the drawn CCRP, under the hull, run out to where
+                // the boat gets to at the gun.
+                const bx = cx, by = cy;
                 let courseLabel = null;
                 if (nav.cog != null) {
                     const v = screenVector(nav.cog, geo.bearing);

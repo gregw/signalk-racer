@@ -88,9 +88,10 @@
 
         /* The drawing takes the full width of the window, at up to twice the widget's
            original 260px height. Narrow windows get a shorter drawing so it keeps a
-           sensible aspect; the drawing widens its own viewBox to fill whatever it gets. */
+           sensible aspect; the drawing widens its own viewBox to fill whatever it gets.
+           The extra 1em is the room a line of text under it used to take: the DTL says OCS. */
         .viz { width: 100%; }
-        #lineSvg { display: block; width: 100%; height: min(520px, max(260px, 65vw)); }
+        #lineSvg { display: block; width: 100%; height: calc(min(520px, max(260px, 65vw)) + 1em); }
 
         /* Each value with its label in initials: above it and left justified in portrait,
            left of it and top justified in landscape. */
@@ -300,16 +301,9 @@
 
     function renderLine() {
         const svg = document.getElementById('lineSvg');
-        const info = document.getElementById('lineInfo');
         if (!svg) return;
         if (!lineView) lineView = RacerLineView.create(svg);
         lineView.render(nav);
-
-        if (info) {
-            const known = nav.port && nav.stb && nav.position
-                && typeof nav.position.latitude === 'number';
-            info.textContent = known ? (nav.distanceToLine < 0 ? 'OCS' : 'behind line') : '';
-        }
     }
 
     // Time and distance to the line, below the drawing.
@@ -861,7 +855,6 @@
     <div class="viz">
         <div id="status">Connecting...</div>
         <svg id="lineSvg" viewBox="0 0 400 260" preserveAspectRatio="xMidYMid meet"></svg>
-        <div id="lineInfo" style="font-size: 0.9em; color: var(--muted);"></div>
     </div>
 
     <div class="line-stats">
