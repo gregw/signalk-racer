@@ -1,3 +1,8 @@
+## 2.0.2 Line view tidy
+ + Webapp: the START line view draws the COG/SOG line from the CCRP, under the hull
+ + Webapp: the "OCS" / "behind line" text under the line view is gone, the DTL says it: the
+   drawing has the room instead
+
 ## 2.0.1 The hull
  + `navigation.position` is taken to be the CCRP, as corrected by the server's GNSS correction:
    the GPS antenna offsets are no longer worked out by racer
