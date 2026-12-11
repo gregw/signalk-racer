@@ -164,7 +164,7 @@ module.exports = (app) => {
         }
     }
     const { v4: uuidv4 } = require('uuid');
-    const { courseReview, tackAngles } = require('./course');
+    const { courseReview, polarVmc, tackAngles } = require('./course');
     const { laylines } = require('./layline');
     const pluginVersion = require('./package.json').version;
     const {
@@ -1765,6 +1765,38 @@ module.exports = (app) => {
         return state.laylineAngles;
     }
 
+    // Closing on the point being sailed to: the bearing and distance to it, the VMC now (over
+    // the ground, as that is what closes the distance), and the best VMC the polar allows in
+    // the live wind, on each tack. Null when there is no point being sailed to.
+    function waypointVmc() {
+        const mark = state.nextPoint;
+        const position = app.getSelfPath('navigation.position')?.value;
+        if (!mark || !Number.isFinite(position?.latitude) || !Number.isFinite(position?.longitude))
+            return null;
+        const btw = geolib.getRhumbLineBearing(position, mark);
+        const dtw = geolib.getPreciseDistance(position, mark, 0.1);
+        const cog = selfNumber('navigation.courseOverGroundTrue');
+        const sog = selfNumber('navigation.speedOverGround');
+        const vmcNow = cog != null && sog != null ? sog * Math.cos(cog - toRadians(btw)) : null;
+        const twd = selfNumber('environment.wind.directionTrue');
+        const tws = selfNumber('environment.wind.speedTrue');
+        const polar = activePolar();
+        const vmc = polar && twd != null && tws != null
+            ? polarVmc(btw, toDegrees(twd), (twa) => {
+                const speed = polar.speedAt(tws, twa);
+                return speed == null ? null : speed * polar.performanceFactor;
+            })
+            : null;
+        const best = vmc?.best ?? null;
+        return {
+            btw, dtw, vmcNow,
+            best,
+            other: vmc?.other ?? null,
+            ratio: vmcNow != null && best?.vmc > 0 ? vmcNow / best.vmc : null,
+            time: best?.vmc > 0 ? dtw / best.vmc : null,
+        };
+    }
+
     // The distance and time to the lay lines into the point being sailed to, on the current
     // COG and SOG (see layline.js), published on the spec's navigation.racing.layline and
     // oppositeLayline paths, and cleared once when they can't be worked out.
@@ -2252,6 +2284,11 @@ module.exports = (app) => {
                     startVmgZone: inPlay && leg ? {angle: leg.zoneAngle, clearance: leg.clearance} : null,
                     effectiveVmg: state.publishedEffectiveVmg,
                     inputs: inputs ?? null,
+                    waypoint: waypointVmc(),
+                    // The countdown has run down to zero: the start line's VMGs are behind
+                    // us. The timer stays running past the gun, and a reset stops it.
+                    started: !!state.timerRunning && !!state.startTime
+                        && Date.parse(state.startTime) <= Date.now(),
                     ...detail,
                 });
             });

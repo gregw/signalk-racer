@@ -261,4 +261,33 @@ function courseReview({points, reverse = false, pointIndex = null, position = nu
     return {rows, remaining, totals, angles};
 }
 
-module.exports = {courseReview, legSailing, polarAngles, sailingTotals, signedDegrees, tackAngles};
+/**
+ * The best velocity made good on course (VMC) to a mark that the polar allows: the heading,
+ * on each tack, at which the polar speed closes on the mark fastest. Beyond the lay lines the
+ * two tacks are close; inside them the better tack is the one pointing at the mark.
+ *
+ * @param {number} btw Bearing to the mark, degrees true.
+ * @param {number} twd True wind direction, degrees true.
+ * @param {function(number): ?number} speedAt Boat speed, m/s, at a TWA in radians (unsigned).
+ * @returns {?{best: object, other: ?object}} For the better tack and the other: `heading`
+ *   (degrees true), `twa` (signed degrees, positive with the wind to starboard), `side` ('S'
+ *   or 'P'), `speed` and `vmc` (m/s). Null when the polar gives no speeds.
+ */
+function polarVmc(btw, twd, speedAt) {
+    const tack = {S: null, P: null};
+    for (let tenths = 0; tenths < 3600; tenths += 5) {
+        const heading = tenths / 10;
+        const twa = signedDegrees(twd - heading);
+        const speed = speedAt(toRadians(Math.abs(twa)));
+        if (!Number.isFinite(speed) || speed <= 0) continue;
+        const vmc = speed * Math.cos(toRadians(heading - btw));
+        const side = twa >= 0 ? 'S' : 'P';
+        if (!tack[side] || vmc > tack[side].vmc)
+            tack[side] = {heading, twa, side, speed, vmc};
+    }
+    if (!tack.S && !tack.P) return null;
+    const best = !tack.P || (tack.S && tack.S.vmc >= tack.P.vmc) ? tack.S : tack.P;
+    return {best, other: best === tack.S ? tack.P : tack.S};
+}
+
+module.exports = {courseReview, legSailing, polarAngles, polarVmc, sailingTotals, signedDegrees, tackAngles};

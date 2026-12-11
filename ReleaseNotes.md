@@ -1,4 +1,7 @@
 ## 2.0.3 (not released yet)
+ + Webapp: VMG page: To the waypoint, for after the start: BTW and DTW, the VMC now, the polar VMC
+   with its best heading and TWA on each tack, the VMC ratio, and the time at the polar VMC
+ + Webapp: VMG page: the four start line directions are greyed once the countdown reaches zero
  + Webapp: COURSE page routes listed by name
  + Webapp: COURSE page: a reach deeper than 120° TWA is shown as broad, with its own share of the time, and the leg after the
    point being sailed to is lightly highlighted

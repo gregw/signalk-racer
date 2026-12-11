@@ -14,8 +14,10 @@
             /* Everything is sized in em from here, so the page scales with its width:
                about 19px on a phone, 32px at 1000px, up to 48px on a large screen. */
             font-size: clamp(18px, 12px + 2vw, 48px);
-            margin: 0 auto 1em;
-            padding: 0 16px;
+            /* No margin below: the page is exactly one window high (below), so any margin
+               outside it would scroll. The room at the bottom is padding inside it. */
+            margin: 0 auto;
+            padding: 0 16px 0.5em;
             max-width: 2200px;
         }
 
