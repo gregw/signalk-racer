@@ -1,3 +1,7 @@
+## 2.0.3 (not released yet)
+ + Webapp: COURSE page totals under the leg length and leg time columns
+ + Webapp: COURSE page routes listed by name
+
 ## 2.0.2 Line view tidy
  + Webapp: the START line view draws the COG/SOG line from the CCRP, under the hull
  + Webapp: the "OCS" / "behind line" text under the line view is gone, the DTL says it: the

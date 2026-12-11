@@ -74,6 +74,10 @@
         .nav-buttons button:disabled { opacity: 0.35; cursor: default; }
         .nav-buttons button.off { background: var(--neutral); }
 
+        /* The totals of the length and time columns, under them. */
+        tfoot td { border-top: 1px solid var(--border); border-bottom: none; font-weight: bold; padding-top: 0.3em; }
+        tfoot td.name { font-weight: normal; color: var(--muted); }
+
         tr.passed td { color: var(--dim); }
         tr.next td { background: var(--highlight); color: var(--highlight-fg); font-weight: bold; }
         /* The point being sailed to: its figures are from the boat, not from the last point. */
@@ -178,6 +182,7 @@
         </tr>
         </thead>
         <tbody id="rows"></tbody>
+        <tfoot id="foot"></tfoot>
     </table>
 </div>
 
@@ -494,7 +499,10 @@
             none.textContent = data.routes.length ? 'Choose a route' : 'No routes';
             select.appendChild(none);
         }
-        for (const r of data.routes) {
+        // By name, as a person reads them: case and accents aside, and numbers in order.
+        const byName = [...data.routes].sort((a, b) =>
+            String(a.name ?? '').localeCompare(String(b.name ?? ''), undefined, {sensitivity: 'base', numeric: true}));
+        for (const r of byName) {
             const o = document.createElement('option');
             o.value = r.id;
             o.textContent = r.name + (r.id === data.activeId ? ' (active)' : '');
@@ -529,6 +537,7 @@
             document.getElementById('routeState').textContent = data.nextPoint.length ? 'no route: current point below' : 'no route';
             document.getElementById('remaining').textContent = '--';
             tbody.innerHTML = '';
+            document.getElementById('foot').innerHTML = '';
             renderTotals(null);
         } else {
             renderTotals(route.totals);
@@ -558,6 +567,30 @@
                     <td class="pol eta">${etas[r.index] ?? '--'}</td>
                     <td class="cur">${currentArrow(current, r)}</td>
                 </tr>`).join('');
+
+            // The totals of the length and time columns, of the figures shown in them: the
+            // time only when every leg has one.
+            const legs = route.rows.map(r => ({
+                length: fromBoat(r) ? r.dtw : r.legLength,
+                time: pol(r, l => l?.time),
+            })).filter(l => l.length != null);
+            const totalLength = legs.length ? legs.reduce((sum, l) => sum + l.length, 0) : null;
+            const totalTime = legs.length && legs.every(l => l.time != null)
+                ? legs.reduce((sum, l) => sum + l.time, 0) : null;
+            document.getElementById('foot').innerHTML = `
+                <tr>
+                    <td class="l c0"></td>
+                    <td class="l name c1">Total</td>
+                    <td class="here"></td><td class="here"></td>
+                    <td class="leg"></td>
+                    <td class="leg">${nm(totalLength)}</td>
+                    <td class="twa"></td><td class="twa side-col"></td><td class="twa l kind"></td>
+                    <td class="pol app"></td><td class="pol app"></td>
+                    <td class="pol vmg"></td>
+                    <td class="pol time">${totalTime != null ? duration(totalTime) : '--'}</td>
+                    <td class="pol eta"></td>
+                    <td class="cur"></td>
+                </tr>`;
         }
 
         // The point being sailed to, from the Course API or a plotter over NMEA, and the leg after
