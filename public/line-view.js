@@ -84,6 +84,28 @@
         return {length: length, bearing: bearing, boat: boat};
     }
 
+    /**
+     * The point of the hull the plugin measures the approach from, in the line's
+     * coordinates: navigation.position is the CCRP, and navigation.racing.startApproach
+     * says how far forward and to starboard of it the point is. Without that, the CCRP.
+     */
+    function measuringPoint(nav, geo) {
+        const boat = geo.boat;
+        const approach = nav.startApproach;
+        const offset = approach && approach.offset;
+        const heading = nav.headingTrue != null ? nav.headingTrue : nav.cog;
+        if (!offset || heading == null)
+            return {a: boat.a, c: boat.c, point: 'ccrp'};
+        // Forward is (cos t, -sin t) along and across the line, starboard (-sin t, -cos t).
+        const t = heading - geo.bearing * Math.PI / 180;
+        const cos = Math.cos(t), sin = Math.sin(t);
+        return {
+            a: boat.a + offset.forward * cos - offset.starboard * sin,
+            c: boat.c - offset.forward * sin - offset.starboard * cos,
+            point: approach.point,
+        };
+    }
+
     /** A compass bearing as a screen vector, given the line's own bearing in degrees. */
     function screenVector(bearing, lineBearing) {
         const t = bearing - lineBearing * Math.PI / 180;
@@ -125,7 +147,7 @@
         let countdownSeen = false;
         let lastBoatSide = null;
 
-        /** How far the drawn boat reaches from its fix, in metres: the fix is the bow. */
+        /** How far the drawn boat reaches from its fix, in metres, with room to spare: the fix is the CCRP. */
         function boatReach(nav) {
             return nav.boatLength || DEFAULT_BOAT_METRES;
         }
@@ -154,7 +176,7 @@
             let maxA = Math.max.apply(null, ends.concat([boat ? boat.a + pad : geo.length]));
             const minC = Math.min(0, boat ? boat.c - pad : 0);
             // The depth the boat approaches the zone from is in frame too.
-            const depth = boat ? approachDepth(nav, geo).depth : 0;
+            const depth = boat ? approachDepth(nav, geo) : 0;
             const maxC = Math.max(0, boat ? boat.c + pad : 0, boat ? depth + pad / 2 : 0);
 
             // Keep a usable run of the line itself in frame, measured on the line.
@@ -262,7 +284,7 @@
             if (armed) countdownSeen = false;
             if (tts != null && tts > 0) countdownSeen = true;
             if (!geo) lastBoatSide = null;
-            else if (geo.boat) lastBoatSide = {c: geo.boat.c, at: Date.now()};
+            else if (geo.boat) lastBoatSide = {c: geo.point.c, at: Date.now()};
 
             if (startedClean) {
                 if (armed || (tts != null && tts > 0)) startedClean = false;
@@ -270,7 +292,7 @@
             }
             if (!running || !countdownSeen) return;
             if (tts != null && tts <= 0) {
-                let side = geo && geo.boat ? geo.boat.c : null;
+                let side = geo && geo.boat ? geo.point.c : null;
                 if (side == null && lastBoatSide && Date.now() - lastBoatSide.at <= LAST_FIX_AT_GUN_MS)
                     side = lastBoatSide.c;
                 startedClean = side != null && side >= 0;
@@ -297,8 +319,23 @@
             return Math.max(best, MIN_EFFECTIVE_VMG);
         }
 
-        function hullPath(at, length) {
-            return RacerDraw.hullPath(at, length, HULL_BEAM_RATIO);
+        function hullPath(at, length, beamRatio) {
+            return RacerDraw.hullPath(at, length, beamRatio || HULL_BEAM_RATIO);
+        }
+
+        /**
+         * Where a point of the plugin's hull triangle falls on the drawn hull, forward and
+         * to starboard of its middle: the bow at its stem, the stern corners at the
+         * corners of its transom, as RacerDraw.hullPath draws them.
+         */
+        function hullVertex(point, length, beamRatio) {
+            const h = length / 2, transom = length * beamRatio / 2 * 0.55;
+            switch (point) {
+                case 'bow': return {fwd: h, stbd: 0};
+                case 'starboardStern': return {fwd: -h, stbd: transom};
+                case 'portStern': return {fwd: -h, stbd: -transom};
+                default: return {fwd: 0, stbd: 0};
+            }
         }
 
         /** Whether a leg this long has room for its label in a break in the rule. */
@@ -418,15 +455,6 @@
         }
 
         /**
-         * How far behind the line a boat outside the start VMG zone, or OCS, approaches
-         * from, as the plugin publishes it, or two boat lengths.
-         */
-        function clearanceOf(nav) {
-            return typeof nav.clearance === 'number' && nav.clearance >= 0 ? nav.clearance
-                : 2 * (nav.boatLength > 0 ? nav.boatLength : 10);
-        }
-
-        /**
          * The start VMG zone's edges, in radians below the line's extension off each end,
          * as the plugin publishes them, or 60 degrees.
          */
@@ -435,62 +463,57 @@
                 ? nav.zoneAngle : Math.PI / 3;
         }
 
-        /**
-         * How far beyond the end the zone's edge stands at a depth behind the line.
-         */
-        function edgeAt(nav, depth) {
-            const theta = zoneAngleOf(nav);
-            return theta >= Math.PI / 2 - 1e-6 ? 0 : depth / Math.tan(theta);
+        /** The published legs of the approach, by name. */
+        function legsOf(nav) {
+            const legs = {};
+            const approach = nav.startApproach;
+            if (approach && Array.isArray(approach.legs))
+                approach.legs.forEach(function (leg) { legs[leg.leg] = leg; });
+            return legs;
         }
 
         /**
-         * The depth behind the line the boat sails its along leg and its final leg from,
-         * as startZoneDistances has it: its own depth, or the clearance if shallower than
-         * that (OCS included), but no deeper than the zone's edge at its distance beyond
-         * the end - which within the line's span is the line itself.
+         * The depth behind the line the boat sails its along leg and its final leg from:
+         * the measuring point's own depth, or deeper by the leg back away from the line.
          */
         function approachDepth(nav, geo) {
-            const L = geo.length, a = geo.boat.a, c = geo.boat.c;
-            let overshoot = 0, beyondPort = false;
-            if (a > L) { overshoot = a - L; beyondPort = true; }
-            else if (a < 0) { overshoot = -a; }
-            const clearance = clearanceOf(nav);
-            const edgeDepth = overshoot * Math.tan(Math.min(zoneAngleOf(nav), Math.PI / 2 - 1e-6));
-            const depth = Math.max(c, Math.min(clearance, edgeDepth));
-            return {depth: depth, overshoot: overshoot, beyondPort: beyondPort};
+            const away = legsOf(nav).awayFromLine;
+            return geo.point.c + (away ? away.distance : 0);
         }
 
         /**
-         * The approach the time to line is computed over, as dimension lines - a distance
-         * to be made good, not a course to steer - plus where the boat reaches along them
-         * at the gun: back to the clearance when outside the start VMG zone and shallower
-         * than that, or OCS; along the line into the zone; then up to the line.
+         * The approach the time to line is computed over, as the plugin publishes it in
+         * navigation.racing.startApproach, drawn as dimension lines from the point of the
+         * hull it is measured from - a distance to be made good, not a course to steer -
+         * plus where the boat reaches along them at the gun: back away from the line,
+         * along it into the start VMG zone, then up to the line.
          */
         function buildApproach(nav, geo, sx, sy, scale, W) {
-            const boat = geo.boat;
-            const L = geo.length, a = boat.a, c = boat.c;
-            const ocs = c < 0;
-            const ad = approachDepth(nav, geo);
-            const depth = ad.depth, overshoot = ad.overshoot, beyondPort = ad.beyondPort;
-            const retreat = ocs ? -c + depth : depth - c;
-            const zoneAt = edgeAt(nav, depth);
-            const toZone = Math.max(0, overshoot - zoneAt);
-            const cornerA = toZone > 0 ? (beyondPort ? L + zoneAt : -zoneAt) : a;
+            const point = geo.point;
+            const a = point.a, c = point.c;
+            const published = legsOf(nav);
+            const away = published.awayFromLine, along = published.alongLine, across = published.toLine;
+            const ocs = nav.startApproach ? !!nav.startApproach.ocs : c < 0;
+            const retreat = away ? away.distance : 0;
+            const depth = approachDepth(nav, geo);
+            const toZone = along ? along.distance : 0;
+            const towardsStb = along && along.towards === 'stb';
+            const cornerA = toZone > 0 ? (towardsStb ? a - toZone : a + toZone) : a;
 
-            const parallelName = beyondPort ? 'toStbEnd' : 'toPortEnd';
+            const parallelName = towardsStb ? 'toStbEnd' : 'toPortEnd';
             const parallel = effectiveVmg(nav, nav.effVmgAlongLine, parallelName, geo.bearing);
             const normal = effectiveVmg(nav, nav.effVmgToLine, 'toCourseSide', geo.bearing);
-            const away = retreat > 0 ? effectiveVmg(nav, nav.effVmgAwayFromLine, 'fromCourseSide', geo.bearing) : 0;
+            const awayVmg = retreat > 0 ? effectiveVmg(nav, nav.effVmgAwayFromLine, 'fromCourseSide', geo.bearing) : 0;
 
             // The legs in the order they are sailed, each with the VMG it is divided by.
             const legs = [], walk = [];
             if (retreat > 0) {
                 legs.push(buildLeg(sx(a), sy(c), sx(a), sy(depth), false, Math.round(retreat) + 'm',
                     ocs ? 'Back behind the line' : 'Back from the line', W, undefined));
-                walk.push({from: [a, c], to: [a, depth], vmg: away});
+                walk.push({from: [a, c], to: [a, depth], vmg: awayVmg});
             }
             const zoneLabel = Math.round(toZone) + 'm';
-            const acrossLabel = Math.round(Math.abs(depth)) + 'm';
+            const acrossLabel = Math.round(across ? across.distance : Math.abs(depth)) + 'm';
             const towardsBoat = toZone > 0 ? Math.sign(sx(a) - sx(cornerA)) : 0;
             const towardsLine = depth !== 0 ? Math.sign(sy(0) - sy(depth)) : 0;
             const zoneShort = !legRoomy(Math.abs(sx(a) - sx(cornerA)), zoneLabel);
@@ -505,7 +528,7 @@
                 legs.push(zoneLeg);
                 walk.push({from: [a, depth], to: [cornerA, depth], vmg: parallel});
             }
-            if (depth > 0) {
+            if (across && depth > 0) {
                 acrossLeg = buildLeg(sx(cornerA), sy(depth), sx(cornerA), sy(0), false, acrossLabel,
                     'Best VMG to the line', W, acrossSide);
                 legs.push(acrossLeg);
@@ -560,6 +583,7 @@
             // keep their last values, so the length is what says there is a line.
             const geo = nav.lineLength == null ? null
                 : lineGeometry(nav.port, nav.stb, nav.position);
+            if (geo && geo.boat) geo.point = measuringPoint(nav, geo);
             watchGun(nav, geo);
             if (!geo) {
                 frame = frameKey = frameIdeal = null;
@@ -575,6 +599,8 @@
             const sy = function (c) { return (bandTop() + bandBottom()) / 2 + (c - f.midC) * scale; };
             const portX = sx(geo.length), stbX = sx(0), lineY = sy(0);
             const boat = geo.boat;
+            // Over the line, as the plugin has it: any point of the hull on the course side.
+            const ocs = boat ? (nav.startApproach ? !!nav.startApproach.ocs : geo.point.c < 0) : false;
             const parts = [];
 
             // The wind, against the line's own orientation: with the line drawn flat, the
@@ -628,10 +654,29 @@
 
                 approach = buildApproach(nav, geo, sx, sy, scale, W);
 
-                const bx = sx(boat.a), by = sy(boat.c);
-                const ocs = boat.c < 0;
+                // The hull, solid at true scale with a minimum size. Drawn larger than true,
+                // it grows about the point the approach is measured from, which stays where
+                // it truly is: that point is what decides whether you are over. Drawn after
+                // the course, over it.
+                const heading = nav.headingTrue != null ? nav.headingTrue : nav.cog;
+                const hv = heading != null ? screenVector(heading, geo.bearing) : {x: 0, y: -1};
+                const px = -hv.y, py = hv.x;
+                const hullSpec = nav.startApproach && nav.startApproach.hull;
+                const beamRatio = hullSpec && hullSpec.length > 0 && hullSpec.beam > 0
+                    ? hullSpec.beam / hullSpec.length : HULL_BEAM_RATIO;
+                const hull = Math.max(boatReach(nav) * scale, MIN_HULL_DISPLAY_UNITS);
+                const anchor = hullVertex(geo.point.point, hull, beamRatio);
+                const mx = sx(geo.point.a), my = sy(geo.point.c);
+                const cx = mx - hv.x * anchor.fwd - px * anchor.stbd;
+                const cy = my - hv.y * anchor.fwd - py * anchor.stbd;
+                const at = function (fwd, stbd) {
+                    return (cx + hv.x * fwd + px * stbd).toFixed(1) + ','
+                        + (cy + hv.y * fwd + py * stbd).toFixed(1);
+                };
 
-                // The current course, run out to where the boat gets to at the gun.
+                // The current course from the drawn bow, run out to where the boat gets to
+                // at the gun.
+                const bx = cx + hv.x * hull / 2, by = cy + hv.y * hull / 2;
                 let courseLabel = null;
                 if (nav.cog != null) {
                     const v = screenVector(nav.cog, geo.bearing);
@@ -656,20 +701,9 @@
                     }
                 }
 
-                // The hull, solid at true scale with a minimum size, hung aft of the fix:
-                // the fix is the bow, which is what decides whether you are over.
-                const heading = nav.headingTrue != null ? nav.headingTrue : nav.cog;
-                const hv = heading != null ? screenVector(heading, geo.bearing) : {x: 0, y: -1};
-                const px = -hv.y, py = hv.x;
-                const hull = Math.max(boatReach(nav) * scale, MIN_HULL_DISPLAY_UNITS);
-                const cx = bx - hv.x * hull / 2, cy = by - hv.y * hull / 2;
-                const at = function (fwd, stbd) {
-                    return (cx + hv.x * fwd + px * stbd).toFixed(1) + ','
-                        + (cy + hv.y * fwd + py * stbd).toFixed(1);
-                };
                 const tip = ['SOG ' + formatKnots(nav.sog) + '  COG ' + formatBearing(nav.cog)];
                 if (courseLabel) tip.push(courseLabel);
-                parts.push('<path d="' + hullPath(at, hull) + '" fill="'
+                parts.push('<path d="' + hullPath(at, hull, beamRatio) + '" fill="'
                     + (ocs ? COLOUR.ocs : COLOUR.boat) + '">'
                     + '<title>' + esc(tip.join('\n')) + '</title></path>');
             }
@@ -677,7 +711,7 @@
             // The line itself, over everything closing on it: red when over, green once a
             // clean start has been made.
             const lineColour = startedClean ? COLOUR.lineStarted
-                : boat && boat.c < 0 ? COLOUR.lineOcs : COLOUR.line;
+                : ocs ? COLOUR.lineOcs : COLOUR.line;
             parts.push('<line x1="' + portX + '" y1="' + lineY + '" x2="' + stbX + '" y2="' + lineY
                 + '" stroke="' + lineColour + '" stroke-width="4" stroke-dasharray="10 8"/>');
 

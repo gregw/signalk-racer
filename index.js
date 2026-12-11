@@ -21,6 +21,9 @@ module.exports = (app) => {
         lastVmgInputs: null,
     };
     const geolib = require('geolib')
+    // The beam as a fraction of the length, when design.beam is not known: the same
+    // proportion the webapp draws the hull with.
+    const HULL_BEAM_RATIO = 0.36;
     const racerSchema = {
         title: 'Signalk Racer Configuration',
         type: 'object',
@@ -212,9 +215,16 @@ module.exports = (app) => {
                             "type": "number",
                             "units": "m",
                             "displayUnits": { "category": "length" },
-                            "description": "The minimum distance from the bow to the start line, via perpendicular approach",
+                            "description": "The distance from the nearest point of the hull to the start line, over the approach; negative when OCS",
                             "displayName": "Distance to the start line",
                             "shortName": "DTL"
+                        }
+                    },
+                    {
+                        "path": "navigation.racing.startApproach",
+                        "value": {
+                            "description": "The point of the hull the distance to the start line is measured from, as an offset (forward, starboard, m) from navigation.position, and the legs of its approach",
+                            "displayName": "Start approach"
                         }
                     },
                     {
@@ -732,82 +742,54 @@ module.exports = (app) => {
         return typeof overall === 'number' && Number.isFinite(overall) && overall > 0 ? overall : null;
     }
 
-    // Servers before 2.34 took a GNSS antenna's fromCenter as positive to port.
-    function antennaFromCenterIsPortPositive() {
-        const [major, minor] = String(app.config?.version ?? '').split('.').map(Number);
-        return Number.isFinite(major) && Number.isFinite(minor) && (major < 2 || major === 2 && minor < 34);
+    // The beam, from design.beam, or HULL_BEAM_RATIO of the length when it is not known.
+    function beamOf(length) {
+        const beam = selfNumber('design.beam');
+        return beam != null && beam > 0 ? beam : length * HULL_BEAM_RATIO;
     }
 
-    // The server's GNSS antenna configuration (2.31+) for the source of a position.
-    // Sources are compared in canonical form, as an N2K source can be referenced by
-    // either its address or its CAN name.
-    function configuredAntenna(source) {
-        const antennas = app.config?.settings?.gnssSensors;
-        if (!Array.isArray(antennas))
-            return null;
-        const canonical = (ref) => app.deltaCache?.canonicaliseSourceRef?.(ref) ?? ref;
-        const ref = canonical(source);
-        const antenna = antennas.find(a => a?.$source && (a.$source === source || canonical(a.$source) === ref));
-        if (!antenna || typeof antenna.fromBow !== 'number' || !Number.isFinite(antenna.fromBow))
-            return null;
-        let fromCenter = Number.isFinite(antenna.fromCenter) ? antenna.fromCenter : 0;
-        if (antennaFromCenterIsPortPositive())
-            fromCenter = -fromCenter;
-        return {fromBow: antenna.fromBow, fromCenter};
+    // The heading the hull points along, in degrees: the true heading, else the course
+    // over ground. Chosen on the values, as a heading that has dropped out stays with a
+    // null value.
+    function hullHeading() {
+        const heading = selfNumber('navigation.headingTrue') ?? selfNumber('navigation.courseOverGroundTrue');
+        return heading == null ? null : toDegrees(heading);
     }
 
-    // Where navigation.position is on the hull, as fromBow and fromCenter (positive to
-    // starboard). Worked out each time, as the server configuration can change at any
-    // time:
-    //  1. A position corrected by the server is at the Consistent Common Reference Point
-    //     (CCRP): midships on the centreline. It is either from a '.ccrp' source (the
-    //     'both' correction mode) or from a configured antenna while 'replace' is active.
-    //  2. A position from a configured antenna that is not being corrected is at that
-    //     antenna.
-    //  3. Otherwise sensors.gps.fromBow and fromCenter, as published by the server
-    //     (2.35+) or set in the vessel settings.
-    //  4. Otherwise the position is assumed to be the CCRP.
-    // The server internals used for 1 and 2 are not part of the plugin API, so anything
-    // missing falls through to 3.
-    function positionOffsets() {
+    // The hull, as a triangle about navigation.position, which is taken to be the
+    // Consistent Common Reference Point (CCRP): midships on the centreline, as the server
+    // puts it when told where its antennas are. The bow is half the length forward of it,
+    // and the stern corners half the length aft and half the beam either side.
+    // Each point is an offset from the CCRP, forward and to starboard, in metres. Without
+    // a length or a heading the CCRP is all there is.
+    function hullPoints() {
         const length = lengthOverall();
-        const ccrp = length ? {fromBow: length / 2, fromCenter: 0} : null;
-        const source = app.getSelfPath('navigation.position')?.$source;
-        if (typeof source === 'string') {
-            if (source.endsWith('.ccrp') && ccrp)
-                return ccrp;
-            const antenna = configuredAntenna(source);
-            if (antenna) {
-                const status = app.gnssOffsetCorrector?.getStatus?.();
-                if (status?.mode === 'replace' && status.active && ccrp)
-                    return ccrp;
-                return antenna;
-            }
-        }
+        if (!length || hullHeading() == null)
+            return [{point: 'ccrp', forward: 0, starboard: 0}];
+        const half = length / 2;
+        const halfBeam = beamOf(length) / 2;
+        return [
+            {point: 'bow', forward: half, starboard: 0},
+            {point: 'starboardStern', forward: -half, starboard: halfBeam},
+            {point: 'portStern', forward: -half, starboard: -halfBeam},
+        ];
+    }
 
-        const fromBow = selfNumber('sensors.gps.fromBow');
-        const fromCenter = selfNumber('sensors.gps.fromCenter');
-        if (fromBow != null || fromCenter != null)
-            return {fromBow, fromCenter};
-        return ccrp ?? {fromBow: null, fromCenter: null};
+    // Where a point of the hull is, from the CCRP.
+    function hullPosition(position, offset) {
+        const heading = hullHeading();
+        if (heading == null || (!offset.forward && !offset.starboard))
+            return position;
+        let at = position;
+        if (offset.forward)
+            at = geolib.computeDestinationPoint(at, Math.abs(offset.forward), heading + (offset.forward > 0 ? 0 : 180));
+        if (offset.starboard)
+            at = geolib.computeDestinationPoint(at, Math.abs(offset.starboard), heading + (offset.starboard > 0 ? 90 : -90));
+        return at;
     }
 
     function bowPosition(position) {
-        // Chosen on the values, as a heading that has dropped out stays with a null value.
-        const heading = selfNumber('navigation.headingTrue') ?? selfNumber('navigation.courseOverGroundTrue');
-        const {fromBow, fromCenter} = positionOffsets();
-        if (heading == null || (!fromBow && !fromCenter))
-            return position;
-
-        const headingTrue = toDegrees(heading);
-
-        let bow = position;
-        if (fromBow)
-            bow = geolib.computeDestinationPoint(bow, fromBow, headingTrue);
-        // fromCenter is positive to starboard, so the centreline is to port of it.
-        if (fromCenter)
-            bow = geolib.computeDestinationPoint(bow, Math.abs(fromCenter), headingTrue + (fromCenter > 0 ? -90 : 90));
-        return bow;
+        return hullPosition(position, hullPoints()[0]);
     }
 
     function camelCase(name) {
@@ -1448,6 +1430,70 @@ module.exports = (app) => {
         return distanceToLine != null && Math.abs(distanceToLine) <= nearLine;
     }
 
+    /**
+     * The approach to the line from one point of the hull, as startZoneDistances resolves
+     * it, with the end of the line that point is nearer to.
+     */
+    function approachFrom(point, startLine, clearance, zoneAngle) {
+        const toPort = geolib.getPreciseDistance(point, startLine.port, 0.1);
+        const toStb = geolib.getPreciseDistance(point, startLine.stb, 0.1);
+        const closestEnd = toPort < toStb ? 'port' : 'stb';
+        const toEnd = Math.min(toPort, toStb);
+        let angle;
+        if (toEnd === 0) {
+            // On the end itself, as just after pinging it: there is no bearing to it,
+            // but the line is right here.
+            angle = 90;
+        } else if (closestEnd === 'port') {
+            angle = geolib.getRhumbLineBearing(point, startLine.port) - startLine.bearing;
+        } else {
+            angle = 180 - (geolib.getRhumbLineBearing(point, startLine.stb) - startLine.bearing);
+        }
+        angle = ((angle + 180) % 360 + 360) % 360 - 180;
+
+        // The start VMG zone lies between a line off each end at startVmgZoneAngle
+        // (60 degrees) below the line's extension.
+        // - Inside the zone, distanceToLine = perpendicular to the line (or extension).
+        // - Outside it, back to the clearance depth if shallower than that (tapering to
+        //   nothing at the zone's edge), along the line at that depth into the zone,
+        //   then up to the line.
+        // - When OCS, back across the line to the full clearance, then the same.
+        // distanceToLine is the total of those legs, or minus the distance over the
+        // line when OCS.
+        // The geometry itself lives in racer.js so it can be unit tested.
+        const approach = startZoneDistances(toEnd, angle, clearance, zoneAngle);
+        // Never -0: a point on the line is on it, not over it.
+        if (approach.distanceToLine === 0)
+            approach.distanceToLine = 0;
+        return {...approach, closestEnd};
+    }
+
+    /**
+     * The approach as navigation.racing.startApproach: the point of the hull it is
+     * measured from, as an offset from navigation.position (the CCRP), and its legs in
+     * the order they are sailed. A client draws it from that alone.
+     */
+    function startApproachValue({ocs, retreat, toZoneVz, depth, closestEnd, offset}) {
+        const round = (metres) => Math.round(metres * 10) / 10;
+        const length = lengthOverall();
+        const legs = [];
+        if (retreat > 0)
+            legs.push({leg: 'awayFromLine', distance: round(retreat)});
+        if (toZoneVz > 0)
+            legs.push({leg: 'alongLine', distance: round(toZoneVz),
+                towards: closestEnd === 'port' ? 'stb' : 'port'});
+        if (depth > 0)
+            legs.push({leg: 'toLine', distance: round(depth)});
+        return {
+            ocs,
+            closestEnd,
+            point: offset.point,
+            offset: {forward: round(offset.forward), starboard: round(offset.starboard)},
+            hull: length ? {length, beam: round(beamOf(length))} : null,
+            legs,
+        };
+    }
+
     function processPosition(position) {
         if (!position) {
             position = app.getSelfPath('navigation.position');
@@ -1459,48 +1505,18 @@ module.exports = (app) => {
 
         app.debug(`processPosition ${JSON.stringify(position)} to ${JSON.stringify(startLine)}`);
         if (position && startLine) {
-            // handle the bow offset
-            const bow = bowPosition(position);
-
-            // Get the distance to each end of the line
-            const toPort = geolib.getPreciseDistance(bow, startLine.port, 0.1);
-            const toStb = geolib.getPreciseDistance(bow, startLine.stb, 0.1);
-
-            // which is the closest end
-            const closest = toPort < toStb ? startLine.port : startLine.stb;
-            let toEnd;
-            let bearingToEnd;
-            let angle;
-            let closestEnd;
-            if (closest === state.startLine.port) {
-                closestEnd = 'port';
-                toEnd = toPort;
-                app.debug('closest to Port(pin):' + toPort);
-                bearingToEnd = geolib.getRhumbLineBearing(bow, startLine.port);
-                angle = bearingToEnd - startLine.bearing;
-            } else {
-                closestEnd = 'stb';
-                toEnd = toStb;
-                app.debug('closest to Stb(boat):' + toStb);
-                bearingToEnd = geolib.getRhumbLineBearing(bow, startLine.stb);
-                angle = 180 - (bearingToEnd - startLine.bearing);
-            }
-            angle = ((angle + 180) % 360 + 360) % 360 - 180;
-
-            // The start VMG zone lies between a line off each end at startVmgZoneAngle
-            // (60 degrees) below the line's extension.
-            // - Inside the zone, distanceToLine = perpendicular to the line (or extension).
-            // - Outside it, back to the clearance depth if shallower than that (tapering to
-            //   nothing at the zone's edge), along the line at that depth into the zone,
-            //   then up to the line.
-            // - When OCS, back across the line to the full clearance, then the same.
-            // distanceToLine is the total of those legs, or minus the distance over the
-            // line when OCS.
-            // The geometry itself lives in racer.js so it can be unit tested.
+            // The DTL is measured from whichever point of the hull is nearest the line,
+            // by the approach below: the bow as a rule, but a stern corner when sailing
+            // away from the line, and the point furthest over it when OCS.
             const clearance = startClearance();
             const zoneAngle = startVmgZoneAngle();
-            const {ocs, perpToLineVx, retreat, toZoneVz, depth, distanceToLine} =
-                startZoneDistances(toEnd, angle, clearance, zoneAngle);
+            let nearest = null;
+            for (const offset of hullPoints()) {
+                const approach = approachFrom(hullPosition(position, offset), startLine, clearance, zoneAngle);
+                if (!nearest || approach.distanceToLine < nearest.distanceToLine)
+                    nearest = {...approach, offset};
+            }
+            const {ocs, perpToLineVx, retreat, toZoneVz, depth, distanceToLine, closestEnd} = nearest;
             app.debug('distanceToLine:' + distanceToLine);
             if (!isLineInPlay(distanceToLine)) {
                 clearLineDeltas();
@@ -1527,7 +1543,8 @@ module.exports = (app) => {
             sendDeltas([
                 {path: 'navigation.racing.distanceStartline', value: distanceToLine},
                 {path: "navigation.racing.timeToLine", value: ttl},
-                {path: "navigation.racing.timeToBurn", value: ttb}
+                {path: "navigation.racing.timeToBurn", value: ttb},
+                {path: 'navigation.racing.startApproach', value: startApproachValue(nearest)}
             ]);
             publishBestVmg({ocs, retreat, toZoneVz, closestEnd, cog, sog, lineBearing: startLine.bearing});
             publishStartVmgZone(zoneAngle, clearance);
@@ -1546,6 +1563,7 @@ module.exports = (app) => {
             {path: 'navigation.racing.stbLineBias', value: null},
             {path: 'navigation.racing.timeToLine', value: null},
             {path: 'navigation.racing.timeToBurn', value: null},
+            {path: 'navigation.racing.startApproach', value: null},
         ]);
         publishBestVmg();
         clearEffectiveVmg();

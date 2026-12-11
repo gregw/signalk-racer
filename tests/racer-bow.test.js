@@ -1,15 +1,18 @@
-// tests/racer-bow.test.js
-/* global describe, test, expect */
 'use strict';
 
-// Pings a line end through the plugin, which places it at the bow worked out from
-// navigation.position and the offsets published by the server.
+// The hull as a triangle about navigation.position, taken to be the CCRP: the bow half
+// the length forward, the stern corners half the length aft and half the beam either
+// side. Pinging an end puts it at the bow; the distance to the line is measured from
+// whichever of the three is nearest the line, and published with its legs as
+// navigation.racing.startApproach.
 
 const geolib = require('geolib');
 
 const POSITION = {latitude: -33.85, longitude: 151.25};
 
-function startPlugin(selfPaths, server = {}) {
+const settle = () => new Promise(resolve => setImmediate(resolve));
+
+function startPlugin(selfPaths) {
     const published = {};
     const app = {
         selfId: 'test',
@@ -21,34 +24,35 @@ function startPlugin(selfPaths, server = {}) {
         registerPutHandler: (context, path, handler) => { app.putHandlers[path] = handler; },
         subscriptionmanager: { subscribe: () => {} },
         resourcesApi: { listResources: () => Promise.resolve({}), setResource: () => Promise.resolve() },
-        ...server,
         handleMessage: (id, delta) => {
             for (const u of delta.updates)
-                for (const v of (u.values || []))
+                for (const v of (u.values || [])) {
                     published[v.path] = v.value;
+                    selfPaths[v.path] = {value: v.value};
+                }
         },
     };
     const plugin = require('../index')(app);
     plugin.start({ startLinePort: 'startPin', startLineStb: 'startBoat', timer: 300, lines: [] });
-    const ping = async () => {
-        // Let the lookup of the line's waypoints at start finish first.
-        await new Promise(resolve => setImmediate(resolve));
-        await app.putHandlers['navigation.racing.setStartLine']('vessels.self', 'navigation.racing.setStartLine', { end: 'port' });
-        return published['navigation.racing.startLinePort'];
+    const setEnd = async (end, position) => {
+        await settle();
+        await app.putHandlers['navigation.racing.setStartLine']('vessels.self', 'navigation.racing.setStartLine',
+            position ? {end, position} : {end});
+        return published[`navigation.racing.startLine${end === 'port' ? 'Port' : 'Stb'}`];
     };
-    return { plugin, ping };
+    return { plugin, published, ping: () => setEnd('port'), setEnd };
 }
 
-// Heading north, so forward is north and starboard is east.
-function boat(extra = {}, source = 'n2k.0') {
+function boat(extra = {}) {
     return {
-        'navigation.position': { value: POSITION, $source: source },
+        'navigation.position': { value: POSITION },
         'navigation.headingTrue': { value: 0 },
         ...extra,
     };
 }
 
-// Metres north and east of POSITION.
+const degrees = (d) => d * Math.PI / 180;
+
 function offset(pinged) {
     const north = geolib.getDistance(POSITION, {latitude: pinged.latitude, longitude: POSITION.longitude}, 0.01);
     const east = geolib.getDistance(POSITION, {latitude: POSITION.latitude, longitude: pinged.longitude}, 0.01);
@@ -58,11 +62,25 @@ function offset(pinged) {
     };
 }
 
+// A point so many metres north and east of the boat.
+function at(north, east) {
+    let p = POSITION;
+    if (north) p = geolib.computeDestinationPoint(p, Math.abs(north), north > 0 ? 0 : 180);
+    if (east) p = geolib.computeDestinationPoint(p, Math.abs(east), east > 0 ? 90 : 270);
+    return {latitude: p.latitude, longitude: p.longitude};
+}
+
+// An east-west line so many metres north of the boat, 200m long, its starboard end to
+// the east: the pre-start side is to the south.
+async function lineToNorth(setEnd, north) {
+    await setEnd('stb', at(north, 100));
+    await setEnd('port', at(north, -100));
+}
+
 describe('racer bow position', () => {
-    test('published fromBow: moves forward to the bow', async () => {
+    test('the bow is half the boat length forward of the CCRP', async () => {
         const { plugin, ping } = startPlugin(boat({
-            'sensors.gps.fromBow': { value: 6 },
-            'design.length': { value: { overall: 20 } },
+            'design.length': { value: { overall: 12 } },
         }));
         const o = offset(await ping());
         expect(o.north).toBeCloseTo(6, 1);
@@ -70,46 +88,19 @@ describe('racer bow position', () => {
         plugin.stop();
     });
 
-    test('published fromCenter: moves to port from a starboard antenna', async () => {
+    test('an antenna offset is ignored: the position is the CCRP', async () => {
         const { plugin, ping } = startPlugin(boat({
-            'sensors.gps.fromBow': { value: 4 },
-            'sensors.gps.fromCenter': { value: 1.5 },
-        }));
-        const o = offset(await ping());
-        expect(o.north).toBeCloseTo(4, 1);
-        expect(o.east).toBeCloseTo(-1.5, 1);
-        plugin.stop();
-    });
-
-    test('published fromCenter: moves to starboard from a port antenna', async () => {
-        const { plugin, ping } = startPlugin(boat({
-            'sensors.gps.fromCenter': { value: -1 },
-        }));
-        const o = offset(await ping());
-        expect(o.north).toBeCloseTo(0, 1);
-        expect(o.east).toBeCloseTo(1, 1);
-        plugin.stop();
-    });
-
-    test('no fromBow: defaults to half the boat length', async () => {
-        const { plugin, ping } = startPlugin(boat({
-            'design.length': { value: { overall: 12 } },
-        }));
-        expect(offset(await ping()).north).toBeCloseTo(6, 1);
-        plugin.stop();
-    });
-
-    test('null fromBow, as published for several antennas: defaults to half the boat length', async () => {
-        const { plugin, ping } = startPlugin(boat({
-            'sensors.gps.fromBow': { value: null },
-            'sensors.gps.fromCenter': { value: null },
+            'sensors.gps.fromBow': { value: 2 },
+            'sensors.gps.fromCenter': { value: 0.5 },
             'design.length': { value: { overall: 9.4 } },
         }));
-        expect(offset(await ping()).north).toBeCloseTo(4.7, 1);
+        const o = offset(await ping());
+        expect(o.north).toBeCloseTo(4.7, 1);
+        expect(o.east).toBeCloseTo(0, 1);
         plugin.stop();
     });
 
-    test('no fromBow or length: the position is used as the bow', async () => {
+    test('no length: the position is used as the bow', async () => {
         const { plugin, ping } = startPlugin(boat());
         expect(await ping()).toEqual(POSITION);
         plugin.stop();
@@ -119,7 +110,7 @@ describe('racer bow position', () => {
         const { plugin, ping } = startPlugin(boat({
             'navigation.headingTrue': { value: null },
             'navigation.courseOverGroundTrue': { value: Math.PI / 2 },
-            'sensors.gps.fromBow': { value: 5 },
+            'design.length': { value: 10 },
         }));
         const o = offset(await ping());
         expect(o.north).toBeCloseTo(0, 1);
@@ -131,7 +122,7 @@ describe('racer bow position', () => {
         const { plugin, ping } = startPlugin(boat({
             'navigation.headingTrue': { value: null },
             'navigation.courseOverGroundTrue': { value: null },
-            'sensors.gps.fromBow': { value: 5 },
+            'design.length': { value: 10 },
         }));
         expect(await ping()).toEqual(POSITION);
         plugin.stop();
@@ -141,7 +132,7 @@ describe('racer bow position', () => {
         const { plugin, ping } = startPlugin(boat({
             'navigation.headingTrue': { value: Infinity },
             'navigation.courseOverGroundTrue': { value: Math.PI },
-            'sensors.gps.fromBow': { value: 5 },
+            'design.length': { value: 10 },
         }));
         const o = offset(await ping());
         expect(o.north).toBeCloseTo(-5, 1);
@@ -149,86 +140,96 @@ describe('racer bow position', () => {
         plugin.stop();
     });
 
-    test('offsets published after the plugin starts are used', async () => {
+    test('a length published after the plugin starts is used', async () => {
         const selfPaths = boat();
         const { plugin, ping } = startPlugin(selfPaths);
-        selfPaths['sensors.gps.fromBow'] = { value: 3 };
+        selfPaths['design.length'] = { value: { overall: 6 } };
         expect(offset(await ping()).north).toBeCloseTo(3, 1);
         plugin.stop();
     });
+});
 
-    // A server with GNSS correction (2.31+), with a GPS antenna 1.5m from the bow and
-    // 0.45m to starboard, on an N2K source referenced either by address or by CAN name.
-    function gnssServer({ version = '2.35.1', mode = 'replace', active = true, fromCenter = 0.45 } = {}) {
-        return {
-            config: {
-                version,
-                settings: {
-                    gnssCorrection: mode,
-                    gnssSensors: [
-                        { sensorId: 'Gps', $source: 'n2k.c07891001cb84fb3', fromBow: 1.5, fromCenter },
-                        { sensorId: 'Vhf', $source: 'n183.AI', fromBow: 4.2, fromCenter: 0.9 },
-                    ],
-                },
-            },
-            deltaCache: { canonicaliseSourceRef: (ref) => ref === 'n2k.0' ? 'n2k.c07891001cb84fb3' : ref },
-            gnssOffsetCorrector: { getStatus: () => ({ mode, active }) },
-        };
-    }
+describe('racer distance to line from the hull', () => {
+    test('pinging an end puts the bow on the line: the distance is 0, from the bow', async () => {
+        // Heading north at the line's west end, with the starboard end 200m east: the
+        // line runs west from it, so the pre-start side is to the south, behind the boat.
+        const { plugin, published, setEnd, ping } = startPlugin(boat({
+            'design.length': { value: { overall: 10 } },
+            'design.beam': { value: 3.2 },
+        }));
+        await setEnd('stb', at(5, 200));
+        await ping();
 
-    // Stale offsets from the vessel settings, as servers before 2.35 leave them.
-    const stale = {
-        'sensors.gps.fromBow': { value: 2 },
-        'sensors.gps.fromCenter': { value: 0.2 },
-        'design.length': { value: { overall: 9.54 } },
-    };
-
-    test('replace active: a configured antenna position is at the CCRP, whatever the stale offsets', async () => {
-        const { plugin, ping } = startPlugin(boat(stale), gnssServer({ version: '2.33.0', fromCenter: -0.45 }));
-        const o = offset(await ping());
-        expect(o.north).toBeCloseTo(4.77, 1);
-        expect(o.east).toBeCloseTo(0, 1);
+        expect(published['navigation.racing.distanceStartline']).toBe(0);
+        const approach = published['navigation.racing.startApproach'];
+        expect(approach.point).toBe('bow');
+        expect(approach.offset).toEqual({forward: 5, starboard: 0});
+        expect(approach.ocs).toBe(false);
+        expect(approach.hull).toEqual({length: 10, beam: 3.2});
+        expect(approach.legs).toEqual([]);
         plugin.stop();
     });
 
-    test('both: a .ccrp position is at the CCRP', async () => {
-        const { plugin, ping } = startPlugin(boat(stale, 'Gps.ccrp'), gnssServer({ mode: 'both' }));
-        expect(offset(await ping()).north).toBeCloseTo(4.77, 1);
+    test('sailing away from the line: the distance is from the nearer stern corner', async () => {
+        // 50m behind the line, heading 160: away from it, the stern swung to the west,
+        // so the port stern corner is the nearest point of the hull to the line.
+        const { plugin, published, setEnd } = startPlugin(boat({
+            'navigation.headingTrue': { value: degrees(160) },
+            'design.length': { value: { overall: 10 } },
+            'design.beam': { value: 3.6 },
+        }));
+        await lineToNorth(setEnd, 50);
+
+        // How far north of the CCRP each stern corner is: 5m aft, 1.8m to the side.
+        const aft = -5 * Math.cos(degrees(160));
+        const portSide = 1.8 * Math.cos(degrees(160 - 90));
+        const expected = 50 - aft - portSide;
+
+        const approach = published['navigation.racing.startApproach'];
+        expect(approach.point).toBe('portStern');
+        expect(approach.offset).toEqual({forward: -5, starboard: -1.8});
+        expect(approach.ocs).toBe(false);
+        expect(published['navigation.racing.distanceStartline']).toBeCloseTo(expected, 0);
+        expect(approach.legs).toHaveLength(1);
+        expect(approach.legs[0].leg).toBe('toLine');
+        expect(approach.legs[0].distance).toBeCloseTo(expected, 0);
         plugin.stop();
     });
 
-    test('both: an uncorrected antenna position is at that antenna', async () => {
-        const { plugin, ping } = startPlugin(boat(stale), gnssServer({ mode: 'both' }));
-        const o = offset(await ping());
-        expect(o.north).toBeCloseTo(1.5, 1);
-        expect(o.east).toBeCloseTo(-0.45, 1);
+    test('ducking back from OCS: the distance is from the stern corner still over', async () => {
+        // The CCRP 2m over the line, heading 170 back behind it: the bow is already
+        // behind, but the stern corners are not, the port one, to the north, the further over.
+        const { plugin, published, setEnd } = startPlugin(boat({
+            'navigation.headingTrue': { value: degrees(170) },
+            'design.length': { value: { overall: 10 } },
+            'design.beam': { value: 3.6 },
+        }));
+        await lineToNorth(setEnd, -2);
+
+        const aft = -5 * Math.cos(degrees(170));
+        const portSide = 1.8 * Math.cos(degrees(170 - 90));
+        const over = 2 + aft + portSide;
+
+        const approach = published['navigation.racing.startApproach'];
+        expect(approach.point).toBe('portStern');
+        expect(approach.ocs).toBe(true);
+        expect(published['navigation.racing.distanceStartline']).toBeCloseTo(-over, 0);
+        // Within the line's span, back across the line is all there is to it.
+        expect(approach.legs).toHaveLength(1);
+        expect(approach.legs[0].leg).toBe('awayFromLine');
+        expect(approach.legs[0].distance).toBeCloseTo(over, 0);
         plugin.stop();
     });
 
-    test('replace blocked: a configured antenna position is at that antenna', async () => {
-        const { plugin, ping } = startPlugin(boat({
-            'sensors.gps.fromBow': { value: null },
-            'design.length': { value: { overall: 9.54 } },
-        }), gnssServer({ active: false }));
-        const o = offset(await ping());
-        expect(o.north).toBeCloseTo(1.5, 1);
-        expect(o.east).toBeCloseTo(-0.45, 1);
-        plugin.stop();
-    });
-
-    test('before 2.34: an antenna fromCenter is positive to port', async () => {
-        const { plugin, ping } = startPlugin(boat(stale), gnssServer({ version: '2.33.0', mode: 'off', fromCenter: -0.45 }));
-        const o = offset(await ping());
-        expect(o.north).toBeCloseTo(1.5, 1);
-        expect(o.east).toBeCloseTo(-0.45, 1);
-        plugin.stop();
-    });
-
-    test('an unconfigured source falls back to the published offsets', async () => {
-        const { plugin, ping } = startPlugin(boat(stale, 'n183.GP'), gnssServer());
-        const o = offset(await ping());
-        expect(o.north).toBeCloseTo(2, 1);
-        expect(o.east).toBeCloseTo(-0.2, 1);
+    test('no beam: the stern corners are 0.36 of the length apart', async () => {
+        const { plugin, published, setEnd } = startPlugin(boat({
+            'navigation.headingTrue': { value: degrees(160) },
+            'design.length': { value: { overall: 10 } },
+        }));
+        await lineToNorth(setEnd, 50);
+        const approach = published['navigation.racing.startApproach'];
+        expect(approach.offset).toEqual({forward: -5, starboard: -1.8});
+        expect(approach.hull).toEqual({length: 10, beam: 3.6});
         plugin.stop();
     });
 });
