@@ -1,4 +1,12 @@
-## 2.0.3 (not released yet)
+## 2.1.0 (not released yet)
+ + An external start timer: racer follows another plugin's `navigation.racing.startTime`,
+   `timeToStart` and `status` (or `raceStatus`) as its own: a Garmin race timer through
+   signalk-garmin-race-timer-plugin, or signalk-racing-calculator's timer. While it does, racer publishes no timer of its
+   own, refuses its timer commands, and publishes the other's source on
+   `navigation.racing.timerSource`; the START page turns its timer controls off and says who runs
+   the timer. A new `timerSource` setting: `auto` (the default: follow another timer while it
+   publishes, racer's own after 5 seconds of silence), `external` or `racer`
+ + Webapp: START page: a countdown is rounded up to the whole second
  + Webapp: VMG page: To the waypoint, for after the start: BTW and DTW, the VMC now, the polar VMC
    with its best heading and TWA on each tack, the VMC ratio, and the time at the polar VMC
  + Webapp: VMG page: the four start line directions are greyed once the countdown reaches zero
