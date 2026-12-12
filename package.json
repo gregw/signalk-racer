@@ -11,6 +11,7 @@
     "racer.js",
     "course.js",
     "layline.js",
+    "timer.js",
     "openapi.json",
     "public/",
     "ReleaseNotes.md"
@@ -40,7 +41,8 @@
     "uuid": "^8.1.0"
   },
   "devDependencies": {
-    "jest": "^30.0.0"
+    "jest": "^30.0.0",
+    "ws": "^6.2.7"
   },
   "scripts": {
     "test": "jest"
