@@ -100,14 +100,6 @@ Changes in each release are in [ReleaseNotes.md](ReleaseNotes.md).
 ## 🧪 Future Plans
 
 - **Laylines** and distance/time to them
-- **An external start timer**, such as a Garmin race timer through
-  [signalk-garmin-race-timer-plugin](https://github.com/afds/signalk-garmin-race-timer-plugin):
-  follow its `navigation.racing.startTime`, `timeToStart` and `status` (ignoring racer's own
-  `$source`) as racer's timer, so TTL, TTB and the line run off it; stop publishing racer's own
-  timer paths; refuse the timer commands; and disable the webapp's timer buttons with a note of
-  where the timer comes from. A `timer` setting of `racer`, `external` or `auto` (follow
-  another source while it publishes, back to racer's own after 5s of silence). Today racer
-  only reads another `startTime` when it starts, so the two timers would fight over the paths.
 
 ---
 

@@ -21,6 +21,7 @@ module.exports = (app) => {
         lastVmgInputs: null,
     };
     const geolib = require('geolib')
+    const { EXTERNAL_TIMEOUT_MS, externalTimerState, isOwnSource } = require('./timer');
     // The beam as a fraction of the length, when design.beam is not known: the same
     // proportion the webapp draws the hull with.
     const HULL_BEAM_RATIO = 0.36;
@@ -57,6 +58,16 @@ module.exports = (app) => {
                 type: 'number',
                 title: 'Start Timer default initial period in seconds',
                 default: 300
+            },
+            timerSource: {
+                type: 'string',
+                title: 'Start timer',
+                description: 'Whose start timer to use: racer\'s own; another plugin\'s, such as ' +
+                    'signalk-garmin-race-timer-plugin, publishing navigation.racing.startTime, timeToStart ' +
+                    'and status; or auto: another\'s while it publishes, racer\'s own when it has been ' +
+                    'silent for 5 seconds. While another\'s is followed, racer\'s timer commands are refused.',
+                enum: ['auto', 'racer', 'external'],
+                default: 'auto'
             },
             maxSamples : {
                 type: 'number',
@@ -1157,6 +1168,76 @@ module.exports = (app) => {
         return Math.max(0, Math.ceil((Date.parse(startTime) - now) / 1000));
     }
 
+    // Whose start timer is used: racer's own, another plugin's, or (auto) another's while it
+    // publishes.
+    function timerMode() {
+        const mode = state.options?.timerSource;
+        return mode === 'racer' || mode === 'external' ? mode : 'auto';
+    }
+
+    // Whether another plugin's start timer is followed, rather than racer's own run.
+    function externalTimerActive(now = Date.now()) {
+        const mode = timerMode();
+        if (mode === 'racer' || !state.external)
+            return false;
+        return mode === 'external' || now - state.external.at <= EXTERNAL_TIMEOUT_MS;
+    }
+
+    const EXTERNAL_KEYS = {
+        'navigation.racing.startTime': 'startTime',
+        'navigation.racing.timeToStart': 'timeToStart',
+        'navigation.racing.status': 'status',
+        // signalk-racing-calculator's status, of its own vocabulary: see timer.js.
+        'navigation.racing.raceStatus': 'status',
+    };
+
+    // A value from another plugin's start timer.
+    function onExternalTimer(path, value, source) {
+        const key = EXTERNAL_KEYS[path];
+        if (!key)
+            return;
+        state.external = {...(state.external ?? {}), [key]: value, source, at: Date.now()};
+        followExternalTimer();
+    }
+
+    // Racer's timer state follows the other timer's, and racer publishes no timer of its own:
+    // the other's values are the ones on the paths. Who runs the timer is published as
+    // navigation.racing.timerSource, for the webapp to say so and disable its timer buttons.
+    function followExternalTimer() {
+        if (!externalTimerActive())
+            return;
+        clearTimer();
+        const before = state.timeToStart;
+        const next = externalTimerState(state.external);
+        state.timerRunning = next.timerRunning;
+        state.startTime = next.startTime;
+        state.timeToStart = next.timeToStart;
+        if (next.timerRunning && before > 0 && next.timeToStart === 0)
+            clearBestVmgOverridesAtStart();
+        if (state.timerSource !== state.external.source) {
+            state.timerSource = state.external.source;
+            sendDeltas([{path: 'navigation.racing.timerSource', value: state.timerSource}]);
+        }
+    }
+
+    // In auto mode, once the other timer has fallen silent, racer's own takes over from where
+    // it had got to.
+    function checkExternalTimer() {
+        if (state.timerSource == null || externalTimerActive())
+            return;
+        state.timerSource = null;
+        sendDeltas([{path: 'navigation.racing.timerSource', value: null}]);
+        if (state.timerRunning && state.startTime && Date.parse(state.startTime) > Date.now()) {
+            setTimer();
+            sendDeltas([{path: 'navigation.racing.startTime', value: state.startTime}]);
+        } else {
+            sendDeltas([
+                {path: 'navigation.racing.timeToStart', value: state.timeToStart},
+                {path: 'navigation.racing.startTime', value: state.timerRunning ? state.startTime : null},
+            ]);
+        }
+    }
+
     function clearTimer() {
         if (state.timerInterval)
             clearTimeout(state.timerInterval);
@@ -1195,6 +1276,8 @@ module.exports = (app) => {
         // start / reset / sync
         try {
             app.debug('startTimerCommand:', JSON.stringify(args));
+            if (externalTimerActive())
+                return complete(callback, 409, `The start timer is run by ${state.external.source}`);
             if (!args || !args.command || typeof args.command !== 'string') {
                 return complete(callback, 400, 'Failed to command timer: no command');
             }
@@ -1948,10 +2031,23 @@ module.exports = (app) => {
             // that may never come, so its ends are published either way.
             findLineAndThenProcess(undefined, true);
 
-            // Is the timer already started
+            // Is the timer already started, by racer before a restart, or by another plugin
+            state.external = null;
+            state.timerSource = null;
             {
                 const startTime = app.getSelfPath('navigation.racing.startTime');
-                if (startTime && startTime.value) {
+                const status = app.getSelfPath('navigation.racing.status') ?? app.getSelfPath('navigation.racing.raceStatus');
+                const other = [startTime, status].find(v => v && v.$source && !isOwnSource(v.$source));
+                if (other && timerMode() !== 'racer') {
+                    state.external = {
+                        startTime: startTime && !isOwnSource(startTime.$source) ? startTime.value ?? null : null,
+                        timeToStart: app.getSelfPath('navigation.racing.timeToStart')?.value ?? null,
+                        status: status?.value ?? null,
+                        source: other.$source,
+                        at: Date.now(),
+                    };
+                    followExternalTimer();
+                } else if (startTime && startTime.value) {
                     state.startTime = startTime.value;
                     const now = Date.now();
                     const startAtTime = new Date(startTime.value);
@@ -1966,7 +2062,34 @@ module.exports = (app) => {
                 }
             }
 
-            sendDeltas([{path: 'navigation.racing.timeToStart', value: state.timeToStart}]);
+            if (!externalTimerActive())
+                sendDeltas([
+                    {path: 'navigation.racing.timeToStart', value: state.timeToStart},
+                    {path: 'navigation.racing.timerSource', value: null},
+                ]);
+
+            // Follow another plugin's start timer, unless racer's own is always to be used.
+            if (timerMode() !== 'racer') {
+                app.subscriptionmanager.subscribe(
+                    {
+                        context: 'vessels.' + app.selfId,
+                        subscribe: Object.keys(EXTERNAL_KEYS).map(path => ({path, policy: 'instant'})),
+                    },
+                    unsubscribes,
+                    (subscriptionError) => app.error('Error:' + subscriptionError),
+                    (delta) => {
+                        for (const u of delta.updates || []) {
+                            const source = u.$source ?? u.source?.label ?? null;
+                            if (!source || isOwnSource(source))
+                                continue;
+                            for (const v of u.values || [])
+                                onExternalTimer(v.path, v.value, source);
+                        }
+                    }
+                );
+                state.externalTimerCheck = setInterval(checkExternalTimer, 1000);
+                state.externalTimerCheck.unref?.();
+            }
 
             // Subscribe to position updates.
             app.subscriptionmanager.subscribe(
@@ -2151,6 +2274,8 @@ module.exports = (app) => {
             unsubscribes.forEach((f) => f());
             unsubscribes.length = 0;
             clearTimer();
+            clearInterval(state.externalTimerCheck);
+            state.externalTimerCheck = null;
             state.startLine = null;
             state.polarService = null;
             state.rawPolar = null;

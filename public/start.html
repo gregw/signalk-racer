@@ -12,6 +12,9 @@
 
         .button-timer-command { background-color: var(--accent); color: var(--on-accent); font-size: 1em; font-weight: bold; }
         .button-timer-adjust  { background-color: var(--accent2); color: var(--on-accent); }
+        /* Another plugin runs the timer: racer's controls are off, and say so. */
+        #timerControls.external button, #timerControls.external input { opacity: 0.35; pointer-events: none; }
+        #timerSourceNote { margin-top: 0.4em; font-size: 0.85em; color: var(--muted); text-align: center; }
 
         button {
             padding: 0.5em 0.6em;
@@ -501,6 +504,9 @@
                                     break;
                                 case "navigation.racing.stbLineBias":
                                     break;
+                                case "navigation.racing.timerSource":
+                                    showTimerSource(value.value);
+                                    break;
                                 case "navigation.racing.timeToStart": {
                                     nav.timeToStart = value.value;
                                     const timer = document.getElementById('timeToStart');
@@ -615,6 +621,7 @@
                 nav.cog = leaf(data.courseOverGroundTrue);
                 nav.sog = leaf(data.speedOverGround);
                 nav.timeToStart = leaf(racing.timeToStart);
+                showTimerSource(leaf(racing.timerSource));
                 nav.timerRunning = !!leaf(racing.startTime);
                 nav.startTime = leaf(racing.startTime);
                 nav.timeToLine = leaf(racing.timeToLine);
@@ -779,7 +786,8 @@
     function formatTimeToMMSS(seconds) {
         if (seconds == null || isNaN(seconds)) return '--:--';
         const sign = seconds < 0 ? '-' : '';
-        const total = Math.floor(Math.abs(seconds));
+        // Rounded up, as a countdown shows it: another plugin's timer publishes fractions.
+        const total = Math.ceil(Math.abs(seconds) - 1e-6);
         const mm = Math.floor(total / 60);
         const ss = total % 60;
         return `${sign}${mm.toString().padStart(2, '0')}:${ss.toString().padStart(2, '0')}`;
@@ -817,6 +825,19 @@
 
     const TIMER_LABEL = {start: 'Start timer', sync: 'Sync timer', reset: 'Reset timer'};
 
+    // Who runs the start timer: null for racer itself, else the other plugin's source. Racer
+    // refuses its timer commands while another runs it, so its controls are turned off.
+    function showTimerSource(source) {
+        const controls = document.getElementById('timerControls');
+        const note = document.getElementById('timerSourceNote');
+        if (!controls || !note) return;
+        const external = typeof source === 'string' && source !== '';
+        controls.classList.toggle('external', external);
+        controls.querySelectorAll('button, input').forEach(el => { el.disabled = external; });
+        note.hidden = !external;
+        note.textContent = external ? `The start timer is run by ${source}` : '';
+    }
+
     function sendTimerCommand(command) {
         sendPut('navigation.racing.setStartTime', {command}, TIMER_LABEL[command] || `Timer ${command}`);
     }
@@ -832,6 +853,7 @@
 </div>
 
 <div id="timerControls">
+<div id="timerSourceNote" hidden></div>
 <!-- Start Time Row -->
 <div style="margin-top: 1em; display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 0.5em;">
     <button class="button-timer-adjust" onclick="adjustStartTime(-60)">-1min</button>
