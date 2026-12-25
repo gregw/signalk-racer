@@ -24,7 +24,7 @@ const SEARCH_STEP = 5 * Math.PI / 180;
  * water, plus the current. The boat's own course needs no correction, as the COG and SOG have
  * the current in them already. Without a target speed, the boat is taken to keep the speed
  * through the water it has now. Without a current, the lay lines are at the headings
- * themselves.
+ * themselves. Leeway, when given, is made on top of either angle, to leeward.
  *
  * A distance is along the course sailed to the lay line: negative when the boat is already
  * past it (overstood), by the distance back along that course. Null when the course never
@@ -46,6 +46,8 @@ const SEARCH_STEP = 5 * Math.PI / 180;
  * @param {number} options.gybeAngle Off the wind, only its size counts.
  * @param {?{set: number, drift: number}} [options.current] The way it flows, and how fast.
  * @param {?number} [options.headingTrue]
+ * @param {number} [options.leeway] The angle made to leeward of the heading, only its size
+ *   counts. Leave it out when the beat and gybe angles have it in them already.
  * @param {?function(number): ?number} [options.speedAt] Target speed through the water at a
  *   TWA in radians (unsigned).
  * @returns {?{leg: string, tack: ?string, state: ?string,
@@ -62,7 +64,7 @@ const SEARCH_STEP = 5 * Math.PI / 180;
  *   speed closing on it now, null when not closing. Null without all the inputs.
  */
 function laylines({bearing, distance, cog, sog, twd, beatAngle, gybeAngle,
-                      current = null, headingTrue = null, speedAt = null}) {
+                      current = null, headingTrue = null, leeway = 0, speedAt = null}) {
     if (![bearing, distance, cog, sog, twd, beatAngle, gybeAngle].every(Number.isFinite))
         return null;
     const signed = (a) => Math.atan2(Math.sin(a), Math.cos(a));
@@ -111,8 +113,12 @@ function laylines({bearing, distance, cog, sog, twd, beatAngle, gybeAngle,
     // What is made good over the ground at a TWA on a tack: starboard sails twd - angle. At
     // rest without a current only the direction counts, so any speed will do.
     const still = speed < MIN_SPEED;
-    const madeGood = (side, twa, stw) =>
-        add(times(unit(side === 'starboard' ? twd - twa : twd + twa), still ? 1 : stw), flow);
+    const slide = Number.isFinite(leeway) ? Math.abs(leeway) : 0;
+    const madeGood = (side, twa, stw) => {
+        // Leeway goes away from the wind, so no further than dead downwind.
+        const off = Math.max(twa, Math.min(twa + slide, Math.PI));
+        return add(times(unit(side === 'starboard' ? twd - off : twd + off), still ? 1 : stw), flow);
+    };
     const made = {starboard: madeGood('starboard', angle, speed), port: madeGood('port', angle, speed)};
 
     // Whether a tack can sail straight to the mark: at some angle from close hauled to the

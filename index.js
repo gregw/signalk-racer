@@ -23,9 +23,13 @@ module.exports = (app) => {
     };
     const geolib = require('geolib')
     const { EXTERNAL_TIMEOUT_MS, externalTimerState, isOwnSource } = require('./timer');
-    // How long a current is used after its last update. It changes slowly, and some sources
-    // only update every few minutes, but one that has stopped must not go on moving lay lines.
-    const MAX_CURRENT_AGE_MS = 10 * 60000;
+    // How long a current or leeway is used after its last update. A current changes slowly, and
+    // some sources only update every few minutes, but one that has stopped must not go on
+    // moving lay lines.
+    const MAX_DRIFT_AGE_MS = 10 * 60000;
+    // More leeway than this is taken for this much: at low speeds it can be worked out as
+    // anything, radians.
+    const MAX_LEEWAY = 20 * Math.PI / 180;
     // The beam as a fraction of the length, when design.beam is not known: the same
     // proportion the webapp draws the hull with.
     const HULL_BEAM_RATIO = 0.36;
@@ -132,6 +136,16 @@ module.exports = (app) => {
                 type: 'number',
                 title: 'Damping of the COG and SOG for the lay lines into the waypoint, in seconds, 0 for none. It starts afresh on a tack, a gybe or a turn',
                 default: 5
+            },
+            laylinePublishedLeeway: {
+                type: 'boolean',
+                title: 'Open the lay lines into the waypoint by the leeway, as published on performance.leeway or navigation.leewayAngle. Leave off when the true wind angle and the tack angle have the leeway in them already',
+                default: false
+            },
+            laylineLeeway: {
+                type: 'number',
+                title: 'Leeway in degrees to open the lay lines into a windward waypoint by, when it is not published or not used. 0 for none',
+                default: 0
             },
             clearance: {
                 type: 'number',
@@ -1963,20 +1977,24 @@ module.exports = (app) => {
             return Number.isFinite(seconds) && seconds >= 0 ? seconds : otherwise;
         };
         state.layDamping ??= createLayDamping();
+        const leeway = publishedLeeway();
         const damped = state.layDamping.update({
             cog: selfNumber('navigation.courseOverGroundTrue'),
             sog: selfNumber('navigation.speedOverGround'),
             headingTrue: selfNumber('navigation.headingTrue'),
             twd: selfNumber('environment.wind.directionTrue'),
-            current: currentNow(),
+            current: currentWithoutLeeway(leeway
+                ?? setLeeway(selfNumber('navigation.headingTrue'), selfNumber('environment.wind.directionTrue'))),
+            leeway,
         }, {wind: damping('laylineWindDamping', 10), boat: damping('laylineBoatDamping', 5)}, Date.now());
         const mark = state.nextPoint;
         let result = null;
         if (mark && Number.isFinite(position?.latitude) && Number.isFinite(position?.longitude)) {
             const angles = laylineAngles();
             const bow = bowPosition(position);
+            const bearing = toRadians(geolib.getRhumbLineBearing(bow, mark));
             result = laylines({
-                bearing: toRadians(geolib.getRhumbLineBearing(bow, mark)),
+                bearing,
                 distance: geolib.getPreciseDistance(bow, mark, 0.1),
                 cog: damped.cog,
                 sog: damped.sog,
@@ -1986,6 +2004,7 @@ module.exports = (app) => {
                 headingTrue: selfNumber('navigation.headingTrue'),
                 speedAt: angles.speedAt,
                 current: damped.current,
+                leeway: damped.leeway ?? setLeeway(bearing, damped.twd),
             });
         }
         if (!result && !state.laylinesPublished)
@@ -2059,28 +2078,75 @@ module.exports = (app) => {
         return result;
     }
 
+    // Whether a node of the data model has been updated lately, or doesn't say.
+    function isRecent(node) {
+        return !(Date.now() - Date.parse(node?.timestamp) > MAX_DRIFT_AGE_MS);
+    }
+
+    function recentNumber(path) {
+        return isRecent(app.getSelfPath(path)) ? selfNumber(path) : null;
+    }
+
+    // signalk-derived-data has no way to tell leeway and current apart: its current has the
+    // leeway in it, and its navigation.leewayAngle, the COG off the heading, has the current.
+    const fromDerivedData = (source) => /^derived-data\b/.test(source ?? '');
+
+    // The leeway published, when it is to be used, radians, unsigned; null otherwise.
+    // performance.leeway, from the heel, first: see fromDerivedData for the other.
+    function publishedLeeway() {
+        if (!state.options?.laylinePublishedLeeway)
+            return null;
+        const leeway = recentNumber('performance.leeway')
+            ?? (fromDerivedData(app.getSelfPath('navigation.leewayAngle')?.$source)
+                ? null : recentNumber('navigation.leewayAngle'));
+        return leeway === null ? null : Math.min(Math.abs(leeway), MAX_LEEWAY);
+    }
+
+    // The current for the lay lines, with the leeway taken out of it when it has it in it: the
+    // boat's own slide to leeward would otherwise count twice on this tack, and still be there
+    // on the other.
+    function currentWithoutLeeway(leeway) {
+        const current = currentNow();
+        const heading = selfNumber('navigation.headingTrue');
+        const stw = selfNumber('navigation.speedThroughWater');
+        const twd = selfNumber('environment.wind.directionTrue');
+        if (!current || !leeway || heading === null || stw === null || twd === null || !fromDerivedData(current.source))
+            return current;
+        const leeward = heading + (Math.sin(twd - heading) >= 0 ? -Math.PI / 2 : Math.PI / 2);
+        const slide = stw * Math.tan(leeway);
+        const east = current.drift * Math.sin(current.set) - slide * Math.sin(leeward);
+        const north = current.drift * Math.cos(current.set) - slide * Math.cos(leeward);
+        return {...current, set: Math.atan2(east, north), drift: Math.hypot(east, north)};
+    }
+
+    // The leeway set by hand, for sailing to windward only: running there is next to none.
+    function setLeeway(direction, twd) {
+        const degrees = state.options?.laylineLeeway;
+        if (!Number.isFinite(degrees) || twd === null || Math.cos(twd - direction) < 0)
+            return 0;
+        return Math.min(Math.abs(toRadians(degrees)), MAX_LEEWAY);
+    }
+
     // The current, as {set, drift, source}: set in radians true (the direction it flows
     // towards), drift in m/s. Either as the spec's environment.current object, or as the
     // separate paths published by e.g. signalk-derived-data's set and drift. A set given only
     // in magnetic is turned to true with the variation. Null if unknown, or not updated for
-    // MAX_CURRENT_AGE_MS: the data model keeps the last value of a source that has stopped.
+    // MAX_DRIFT_AGE_MS: the data model keeps the last value of a source that has stopped.
     function currentNow() {
         const node = app.getSelfPath('environment.current');
         const number = (v) => typeof v === 'number' && Number.isFinite(v) ? v : null;
-        const fresh = (n) => !(Date.now() - Date.parse(n?.timestamp) > MAX_CURRENT_AGE_MS);
-        const recent = (path) => fresh(app.getSelfPath(path)) ? selfNumber(path) : null;
         let drift = null, set = null, magnetic = null, source = null;
         if (node?.value && typeof node.value === 'object') {
-            if (fresh(node)) {
+            if (isRecent(node)) {
                 drift = number(node.value.drift);
                 set = number(node.value.setTrue);
                 magnetic = number(node.value.setMagnetic);
             }
             source = node.$source ?? null;
         } else {
-            drift = recent('environment.current.drift');
-            set = recent('environment.current.setTrue');
-            magnetic = recent('environment.current.setMagnetic');
+            drift = recentNumber('environment.current.drift');
+            set = recentNumber('environment.current.setTrue');
+            magnetic = recentNumber('environment.current.setMagnetic');
             source = app.getSelfPath('environment.current.drift')?.$source ?? null;
         }
         if (set === null && magnetic !== null) {

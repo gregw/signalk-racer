@@ -102,6 +102,13 @@ describe('lay line damping', () => {
         expect(out.current.drift).toBeCloseTo(1.632, 2);
     });
 
+    test('the leeway is damped as the wind is, whichever side it is to', () => {
+        const damping = createLayDamping();
+        damping.update({...NORTH, leeway: rad(2)}, seconds, 0);
+        expect(deg(run(damping, {...NORTH, leeway: rad(-4)}, 10).leeway)).toBeCloseTo(2 + 2 * 0.632, 2);
+        expect(damping.update({...NORTH, leeway: null}, seconds, 11000).leeway).toBeNull();
+    });
+
     test('a value that is lost is lost at once, and starts afresh when it is back', () => {
         const damping = createLayDamping();
         run(damping, {...NORTH, current: {set: 0, drift: 1}}, 60);

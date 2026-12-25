@@ -5,6 +5,11 @@
  + With a polar, the time to the opposite lay line is at the target speed rather than the SOG now
  + A current with only a magnetic set is used, with `navigation.magneticVariation`, however it is
    published
+ + The lay lines can allow for leeway, off by default: as published on `performance.leeway` or
+   `navigation.leewayAngle` with the new setting `laylinePublishedLeeway`, or an angle of your own for
+   windward waypoints, `laylineLeeway`. Leave both off when the instruments' true wind angle has
+   the leeway in it already. From signalk-derived-data use its Leeway: its Leeway Angle has the
+   current in it, and is ignored. Its current has the leeway in it, which is taken out
  + The lay lines are steadier: the wind direction, the COG and SOG, and the current are damped for
    them alone. New settings `laylineWindDamping` (10 seconds) and `laylineBoatDamping` (5 seconds),
    0 for none; the COG and SOG start afresh on a tack, a gybe or a turn. The current is damped

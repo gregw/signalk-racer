@@ -147,12 +147,12 @@ describe('racer lay lines', () => {
     });
 
     // The port lay line's course over the ground, degrees, which only a current moves off 45.
-    const portCourse = async (paths) => {
-        const {plugin, published, moved} = startPlugin({paths});
+    const portCourse = async (paths, options, tack = 'port') => {
+        const {plugin, published, moved} = startPlugin({paths, ...(options && {options: {laylineWindDamping: 0, laylineBoatDamping: 0, ...options}})});
         await moved();
         await moved();
         plugin.stop();
-        return published['navigation.racing.layCourse.port'] * 180 / Math.PI;
+        return published[`navigation.racing.layCourse.${tack}`] * 180 / Math.PI;
     };
 
     test('a current with a magnetic set counts, whichever way it is published', async () => {
@@ -229,5 +229,65 @@ describe('racer lay lines', () => {
         await moved();
         expect(published['navigation.racing.layTime']).toBeNull();
         plugin.stop();
+    });
+
+    describe('leeway', () => {
+        const rad = (deg) => deg * Math.PI / 180;
+        const published = {laylinePublishedLeeway: true};
+
+        test('is left out unless it is asked for', async () => {
+            expect(await portCourse({'navigation.leewayAngle': {value: rad(4)}})).toBeCloseTo(45, 6);
+        });
+
+        test('as published, on either path, whichever its sign', async () => {
+            expect(await portCourse({'navigation.leewayAngle': {value: rad(-4)}}, published)).toBeCloseTo(49, 6);
+            expect(await portCourse({'performance.leeway': {value: rad(3)}}, published)).toBeCloseTo(48, 6);
+        });
+
+        test('not derived-data\'s leewayAngle, which is the COG off the heading, current and all', async () => {
+            const angle = {'navigation.leewayAngle': {value: rad(8), $source: 'derived-data'}};
+            expect(await portCourse(angle, published)).toBeCloseTo(45, 6);
+            expect(await portCourse({...angle, 'performance.leeway': {value: rad(3), $source: 'derived-data'}}, published))
+                .toBeCloseTo(48, 6);
+        });
+
+        test('is taken out of derived-data\'s current, which has it in it', async () => {
+            // Starboard tack, heading 315 at 5 m/s through the water, sliding 4 to port, in 1 m/s of
+            // current to the east. Derived-data gives what is left of the ground speed as current.
+            const stw = 5, slip = stw * Math.tan(rad(4));
+            const east = 1 + slip * Math.sin(rad(225)), north = slip * Math.cos(rad(225));
+            const sailing = {
+                'navigation.headingTrue': {value: rad(315)}, 'navigation.speedThroughWater': {value: stw},
+                'performance.leeway': {value: rad(4), $source: 'derived-data'},
+            };
+            const current = (set, drift, $source) => ({
+                'environment.current': {},
+                'environment.current.setTrue': {value: set, $source}, 'environment.current.drift': {value: drift, $source},
+            });
+            const real = {...sailing, ...current(rad(90), 1, 'log')};
+            const derived = {...sailing, ...current(Math.atan2(east, north), Math.hypot(east, north), 'derived-data')};
+            for (const options of [published, {laylineLeeway: 4}])
+                for (const tack of ['port', 'starboard'])
+                    expect(await portCourse(derived, options, tack)).toBeCloseTo(await portCourse(real, options, tack), 6);
+        });
+
+        test('no more than is believable', async () => {
+            expect(await portCourse({'navigation.leewayAngle': {value: rad(60)}}, published)).toBeCloseTo(65, 6);
+        });
+
+        test('as set, on a beat, and when none is published or it has stopped', async () => {
+            const set = {laylineLeeway: 5};
+            expect(await portCourse({}, set)).toBeCloseTo(50, 6);
+            expect(await portCourse({}, {...set, ...published})).toBeCloseTo(50, 6);
+            const old = new Date(Date.now() - 30 * 60000).toISOString();
+            expect(await portCourse({'navigation.leewayAngle': {value: rad(4), timestamp: old}}, {...set, ...published}))
+                .toBeCloseTo(50, 6);
+        });
+
+        test('as set is not for a run', async () => {
+            // The mark is dead downwind: port gybe is sailed at 135 off, to the south west.
+            expect(await portCourse({'environment.wind.directionTrue': {value: Math.PI}}, {laylineLeeway: 5}))
+                .toBeCloseTo(315, 6);
+        });
     });
 });

@@ -194,6 +194,38 @@ describe('laylines in a current', () => {
     });
 });
 
+describe('leeway', () => {
+    // Close hauled at 42 degrees and sliding 5: 47 degrees off is what is made good.
+    const sliding = {...base, beatAngle: rad(42), bearing: 0, distance: 1852, cog: rad(-47), leeway: rad(5)};
+
+    test('opens both lay lines by itself', () => {
+        const {courses, layline, oppositeLayline} = laylines(sliding);
+        expect(courses.port * 180 / Math.PI).toBeCloseTo(47, 6);
+        expect(courses.starboard * 180 / Math.PI).toBeCloseTo(313, 6);
+        // Half way up the beat on each: 926 m to windward at 47 degrees.
+        expect(layline.distance).toBeCloseTo(926 / Math.cos(rad(47)), 3);
+        expect(oppositeLayline.distance).toBeCloseTo(926 / Math.cos(rad(47)), 3);
+    });
+
+    test('decides whether the mark can be laid', () => {
+        const at = (leeway) => laylines({...sliding, bearing: rad(-45), leeway}).state;
+        expect(at(0)).toBe('laying');
+        expect(at(rad(5))).toBe('beat');
+    });
+
+    test('takes no part in which angle the polar is asked for', () => {
+        const asked = [];
+        laylines({...sliding, speedAt: (twa) => { asked.push(twa); return 3; }});
+        expect(Math.min(...asked)).toBeCloseTo(rad(42), 9);
+    });
+
+    test('running, it does not carry the lay lines past dead downwind', () => {
+        const run = laylines({...base, gybeAngle: rad(178), bearing: Math.PI, distance: 1000, cog: Math.PI, leeway: rad(5)});
+        expect(run.courses.port).toBeCloseTo(Math.PI, 9);
+        expect(run.state).toBe('laying');
+    });
+});
+
 describe('whether the mark can be laid', () => {
     const at = (bearing, cog) => laylines({...base, bearing: rad(bearing), distance: 1000, cog: rad(cog)}).state;
 

@@ -42,24 +42,25 @@ function createDamper() {
 
 /**
  * The lay lines' inputs, damped: the true wind direction, the boat's velocity over the ground
- * (COG and SOG together) and the current.
+ * (COG and SOG together), the current, and the leeway, which follows the wind and is damped as
+ * it is.
  *
  * The boat's velocity is followed undamped while it turns or changes tack, and damped afresh
  * from there, rather than averaging the courses before and after into one it never sailed.
  */
 function createLayDamping() {
-    const wind = createDamper(), boat = createDamper(), current = createDamper();
+    const wind = createDamper(), boat = createDamper(), current = createDamper(), slide = createDamper();
     let side = null, turnedAt = null;
     return {
         /**
          * @param {{cog: ?number, sog: ?number, headingTrue: ?number, twd: ?number,
-         *   current: ?{set: number, drift: number}}} input Radians true and m/s.
+         *   current: ?{set: number, drift: number}, leeway: ?number}} input Radians true and m/s.
          * @param {{wind: number, boat: number}} seconds The time constants, 0 for none.
          * @param {number} now Milliseconds.
          * @returns {{cog: ?number, sog: ?number, twd: ?number,
-         *   current: ?{set: number, drift: number}}}
+         *   current: ?{set: number, drift: number}, leeway: ?number}} The leeway unsigned.
          */
-        update({cog, sog, headingTrue, twd, current: flow}, seconds, now) {
+        update({cog, sog, headingTrue, twd, current: flow, leeway}, seconds, now) {
             const known = Number.isFinite;
             const w = wind.update(known(twd) ? vector(twd, 1) : null, seconds.wind, now);
 
@@ -79,12 +80,14 @@ function createLayDamping() {
             const b = boat.update(known(cog) && known(sog) ? vector(cog, sog) : null, seconds.boat, now);
 
             const c = current.update(flow ? vector(flow.set, flow.drift) : null, CURRENT_SECONDS, now);
+            const l = slide.update(known(leeway) ? vector(Math.abs(leeway), 1) : null, seconds.wind, now);
             return {
                 // At a standstill there is no direction left in the vector.
                 cog: b ? (Math.hypot(b.x, b.y) > 1e-6 ? direction(b) : cog) : null,
                 sog: b ? Math.hypot(b.x, b.y) : null,
                 twd: w ? direction(w) : null,
                 current: c ? {set: direction(c), drift: Math.hypot(c.x, c.y)} : null,
+                leeway: l ? Math.abs(signed(direction(l))) : null,
             };
         },
     };
