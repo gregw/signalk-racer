@@ -902,7 +902,7 @@ module.exports = (app) => {
     }
 
     function publishLineList() {
-        const lines = Array.isArray(state.options.lines) ? state.options.lines : [];
+        const lines = namedLines();
 
         const payload = {
             // Stamped so a client can tell which build of the plugin is actually running.
@@ -1849,9 +1849,14 @@ module.exports = (app) => {
         }
     }
     
+    // The named lines in the settings, which leave them out altogether until there is one.
+    function namedLines() {
+        return Array.isArray(state.options.lines) ? state.options.lines : [];
+    }
+
     function getStartLineOptions() {
         app.debug("getStartLineOptions for ", state.startLineName);
-        for (const lineOption of state.options.lines) {
+        for (const lineOption of namedLines()) {
             if (lineOption.startLineName === state.startLineName) {
                 app.debug("lineOption: ", JSON.stringify(lineOption));
                 return lineOption;

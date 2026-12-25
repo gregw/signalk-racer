@@ -26,6 +26,7 @@
  + The lay lines are measured from the bow, and BTW and DTW on the LAYS page with them
  + Webapp: LAYS page draws the lay lines along those courses, and when the waypoint can be laid,
    on a reach or having overstood, shows the way straight to it instead of a negative lay line
+ + Fixed: with no named lines in the settings, the start line was not found from its waypoints
 
 ## 2.1.0 External start timer
  + An external start timer: racer follows another plugin's `navigation.racing.startTime`,

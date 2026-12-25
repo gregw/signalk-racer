@@ -16,7 +16,9 @@ function waypoint(name, position) {
 
 const settle = () => new Promise(resolve => setImmediate(resolve));
 
-function startPlugin({position = POSITION, withWaypoints = true} = {}) {
+const CLUB = [{startLineName: 'club', startLinePort: 'clubPin', startLineStb: 'clubBoat'}];
+
+function startPlugin({position = POSITION, withWaypoints = true, options = {lines: CLUB}} = {}) {
     const selfPaths = position ? {'navigation.position': {value: position}} : {};
     const published = {};
     const waypoints = {};
@@ -60,7 +62,7 @@ function startPlugin({position = POSITION, withWaypoints = true} = {}) {
     plugin.start({
         startLinePort: 'startPin', startLineStb: 'startBoat', timer: 300,
         updateStartLineWaypoint: true, createStartLineWaypoint: true,
-        lines: [{startLineName: 'club', startLinePort: 'clubPin', startLineStb: 'clubBoat'}],
+        ...options,
     });
     const put = (path, value) => app.putHandlers[`navigation.racing.${path}`]('vessels.self', `navigation.racing.${path}`, value);
     const moved = async () => {
@@ -196,6 +198,16 @@ describe('racer line deactivation', () => {
     test('a non-boolean active is rejected', async () => {
         const {plugin, put} = startPlugin();
         expect((await put('setStartLineName', {active: 'no'})).statusCode).toBe(400);
+        plugin.stop();
+    });
+
+    test('with no named lines in the settings, the configured line is found and set', async () => {
+        const {plugin, published, put, moved} = startPlugin({options: {}});
+        await moved();
+        expect(published['navigation.racing.startLinePort']).toEqual(PIN);
+        expect(published['navigation.racing.startLineStb']).toEqual(BOAT);
+        const pin = {latitude: -33.849, longitude: 151.25};
+        expect((await put('startLinePort', pin)).statusCode).toBe(200);
         plugin.stop();
     });
 });
