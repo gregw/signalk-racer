@@ -534,7 +534,7 @@
                                     break;
                                 }
                                 default: {
-                                    if (RacerDraw.takeCurrent(nav, value.path, value.value)) {
+                                    if (RacerDraw.takeCurrent(nav, value.path, value.value, update.timestamp)) {
                                         scheduleRender();
                                         break;
                                     }

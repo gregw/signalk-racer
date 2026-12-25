@@ -1,5 +1,5 @@
 // tests/racer-layline-view.test.js
-/* global describe, test, expect */
+/* global describe, test, expect, jest */
 'use strict';
 
 // The LAYS page: the lay lines drawn, and the figures under them.
@@ -84,6 +84,43 @@ describe('when the plugin has no lay lines for the mark', () => {
 });
 
 describe('the current', () => {
+    const ago = (minutes) => new Date(Date.now() - minutes * 60000).toISOString();
+    const toScreen = () => ({x: 0, y: -1});
+    const drawn = (state) => RacerDraw.setArrow(0, 0, state.current, toScreen) !== '';
+    const object = {setTrue: 1, drift: 0.5};
+
+    test('is not drawn once it has stopped being updated', () => {
+        const state = {};
+        RacerDraw.takeCurrent(state, 'environment.current', object, ago(2));
+        expect(drawn(state)).toBe(true);
+        jest.useFakeTimers({now: Date.now() + 9 * 60000});
+        expect(drawn(state)).toBe(false);
+        jest.useRealTimers();
+    });
+
+    test('nor when only one of its separate paths is still updated', () => {
+        const state = {};
+        RacerDraw.takeCurrent(state, 'environment.current.setTrue', 1, ago(30));
+        RacerDraw.takeCurrent(state, 'environment.current.drift', 0.5, ago(0));
+        expect(drawn(state)).toBe(false);
+    });
+
+    test('from the REST tree, an old object does not hide live separate paths', () => {
+        const state = {};
+        RacerDraw.currentFromTree(state, {current: {value: object, timestamp: ago(30),
+            setTrue: {value: 2, timestamp: ago(0)}, drift: {value: 1, timestamp: ago(0)}}});
+        expect(state.current).toMatchObject({set: 2, drift: 1});
+        expect(drawn(state)).toBe(true);
+    });
+
+    test('an old value arriving late does not replace a newer one', () => {
+        const state = {};
+        RacerDraw.takeCurrent(state, 'environment.current.setTrue', 2, ago(0));
+        RacerDraw.takeCurrent(state, 'environment.current.drift', 1, ago(0));
+        RacerDraw.takeCurrent(state, 'environment.current', object, ago(30));
+        expect(state.current).toMatchObject({set: 2, drift: 1});
+    });
+
     test('with a magnetic set is turned to true once the variation is known', () => {
         const state = {};
         expect(RacerDraw.takeCurrent(state, 'environment.current', {setMagnetic: 1, drift: 0.5})).toBe(true);

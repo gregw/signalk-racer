@@ -297,7 +297,7 @@
                     case 'navigation.racing.layPoint': nav.layPoint = value; break;
                     case 'navigation.racing.layCourse.starboard': nav.layCourse.starboard = value; break;
                     case 'navigation.racing.layCourse.port': nav.layCourse.port = value; break;
-                    default: if (!RacerDraw.takeCurrent(nav, path, value)) return;
+                    default: if (!RacerDraw.takeCurrent(nav, path, value, update.timestamp)) return;
                 }
                 scheduleRender();
             }));

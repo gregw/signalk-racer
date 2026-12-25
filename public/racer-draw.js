@@ -70,9 +70,17 @@
         return arrow(cx, cy, toScreen(twd + Math.PI), themed(BASE_COLOUR).wind, title);
     }
 
-    /** The current, as a blue arrow the way it flows (its set), when it is known. */
+    // As long as the plugin uses a current after its last update.
+    const MAX_CURRENT_AGE_MS = 10 * 60000;
+
+    /** Whether a time, ms, is too long ago for a current. Unknown (null) is not. */
+    function stale(at) {
+        return at != null && Date.now() - at > MAX_CURRENT_AGE_MS;
+    }
+
+    /** The current, as a blue arrow the way it flows (its set), when it is known and not stale. */
     function setArrow(cx, cy, current, toScreen) {
-        if (!current || !finite(current.set) || !finite(current.drift)) return '';
+        if (!current || !finite(current.set) || !finite(current.drift) || stale(current.at)) return '';
         const title = 'Set ' + bearingText(current.set) + ', drift '
             + (current.drift / 0.514444).toFixed(1) + ' kn';
         return arrow(cx, cy, toScreen(current.set), themed(BASE_COLOUR).set, title, 0.8);
@@ -137,35 +145,46 @@
         'environment.current.drift', 'navigation.magneticVariation'];
 
     /**
-     * Fold a delta value into nav.current ({set, drift}, set the way it flows, rad true, drift
-     * m/s), either as the spec's environment.current object or the separate set and drift
-     * paths of e.g. signalk-derived-data. A set only given in magnetic is turned to true with
-     * the variation. Returns whether the path was one of CURRENT_PATHS.
+     * Fold a delta value into nav.current ({set, drift, at}, set the way it flows, rad true,
+     * drift m/s, at when the older of the two was updated, ms or null), either as the spec's
+     * environment.current object or the separate set and drift paths of e.g.
+     * signalk-derived-data. A set only given in magnetic is turned to true with the variation.
+     * A value older than the one held is ignored. Returns whether the path was one of
+     * CURRENT_PATHS.
      */
-    function takeCurrent(nav, path, value) {
-        const parts = nav.currentParts || (nav.currentParts = {set: null, magnetic: null, drift: null, variation: null});
+    function takeCurrent(nav, path, value, timestamp) {
+        const parts = nav.currentParts || (nav.currentParts = {set: null, magnetic: null, drift: null,
+            variation: null, at: {set: null, magnetic: null, drift: null}});
+        const parsed = Date.parse(timestamp);
+        const at = isNaN(parsed) ? null : parsed;
+        const take = function (part, v) {
+            if (at != null && parts.at[part] != null && at < parts.at[part]) return;
+            parts[part] = finite(v) ? v : null;
+            parts.at[part] = at;
+        };
         if (path === 'environment.current') {
-            if (value && typeof value === 'object') {
-                parts.set = finite(value.setTrue) ? value.setTrue : null;
-                parts.magnetic = finite(value.setMagnetic) ? value.setMagnetic : null;
-                parts.drift = finite(value.drift) ? value.drift : null;
-            } else {
-                parts.set = parts.magnetic = parts.drift = null;
-            }
+            const object = value && typeof value === 'object' ? value : {};
+            take('set', object.setTrue);
+            take('magnetic', object.setMagnetic);
+            take('drift', object.drift);
         } else if (path === 'environment.current.setTrue') {
-            parts.set = finite(value) ? value : null;
+            take('set', value);
         } else if (path === 'environment.current.setMagnetic') {
-            parts.magnetic = finite(value) ? value : null;
+            take('magnetic', value);
         } else if (path === 'navigation.magneticVariation') {
             parts.variation = finite(value) ? value : null;
         } else if (path === 'environment.current.drift') {
-            parts.drift = finite(value) ? value : null;
+            take('drift', value);
         } else {
             return false;
         }
-        const set = parts.set != null ? parts.set
-            : parts.magnetic != null && parts.variation != null ? parts.magnetic + parts.variation : null;
-        nav.current = set != null && parts.drift != null ? {set: set, drift: parts.drift} : null;
+        // The true set, unless it has stopped and only the magnetic one goes on.
+        const magnetic = parts.magnetic != null && parts.variation != null;
+        const fromTrue = parts.set != null && !(magnetic && stale(parts.at.set));
+        const set = fromTrue ? parts.set : magnetic ? parts.magnetic + parts.variation : null;
+        const times = [parts.at[fromTrue ? 'set' : 'magnetic'], parts.at.drift].filter(finite);
+        nav.current = set != null && parts.drift != null
+            ? {set: set, drift: parts.drift, at: times.length ? Math.min.apply(null, times) : null} : null;
         return true;
     }
 
@@ -174,11 +193,16 @@
         if (finite(variation)) takeCurrent(nav, 'navigation.magneticVariation', variation);
         const node = environment && environment.current;
         if (!node) return;
-        if (node.value && typeof node.value === 'object') takeCurrent(nav, 'environment.current', node.value);
-        else {
-            if (node.setTrue) takeCurrent(nav, 'environment.current.setTrue', node.setTrue.value);
-            if (node.setMagnetic) takeCurrent(nav, 'environment.current.setMagnetic', node.setMagnetic.value);
-            if (node.drift) takeCurrent(nav, 'environment.current.drift', node.drift.value);
+        const take = function (path, leaf) {
+            if (leaf) takeCurrent(nav, path, leaf.value, leaf.timestamp);
+        };
+        // As the plugin does: the object while it is updated, else the separate paths.
+        if (node.value && typeof node.value === 'object' && !stale(Date.parse(node.timestamp))) {
+            take('environment.current', node);
+        } else {
+            take('environment.current.setTrue', node.setTrue);
+            take('environment.current.setMagnetic', node.setMagnetic);
+            take('environment.current.drift', node.drift);
         }
     }
 
