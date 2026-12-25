@@ -241,11 +241,11 @@
             // The lay lines into the waypoint: close hauled when it is upwind, at the gybe
             // angle when it is downwind. Along the courses over the ground the plugin works
             // out, which allow for the current, so the drawing agrees with its distances;
-            // without them, at the headings. None when it says there are none. Starboard tack
+            // without them, at the headings. None when it has none for this mark. Starboard tack
             // green, port red.
             const made = isForMark(nav) && nav.layCourse || {};
             const known = RacerDraw.finite(made.starboard) && RacerDraw.finite(made.port);
-            if (RacerDraw.finite(nav.twd) && (known || !(isForMark(nav) && nav.layState))) {
+            if (RacerDraw.finite(nav.twd) && (known || !isForMark(nav))) {
                 const angles = RacerDraw.layAngles(nav);
                 const towards = boat ? Math.atan2(-boat.e, -boat.n) : f.rot;
                 const off = Math.abs(Math.atan2(Math.sin(nav.twd - towards), Math.cos(nav.twd - towards)));

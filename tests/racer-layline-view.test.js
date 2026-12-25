@@ -77,6 +77,12 @@ describe('a mark the current is too strong for', () => {
     });
 });
 
+describe('when the plugin has no lay lines for the mark', () => {
+    test('none are drawn at the headings in their place', () => {
+        expect(drawnCourses(nav({layState: null, layCourse: {starboard: null, port: null}}))).toEqual({});
+    });
+});
+
 describe('the current', () => {
     test('with a magnetic set is turned to true once the variation is known', () => {
         const state = {};
