@@ -87,6 +87,17 @@ describe('lay line damping', () => {
         expect(deg(out.cog)).toBeCloseTo(170, 6);
     });
 
+    test.each([['dead downwind', 180], ['head to wind', 0]])('yawing %s is not taken for a tack', (_, axis) => {
+        const damping = createLayDamping();
+        const off = (d) => ({...NORTH, cog: rad(axis + d), headingTrue: rad(axis + d)});
+        run(damping, off(3), 60);
+        let out;
+        for (let t = 61; t <= 90; t++)
+            out = damping.update(off(t % 2 ? -5 : 5), seconds, t * 1000);
+        // Damped, not following each sample 5 degrees either side.
+        expect(Math.abs(Math.sin(out.cog - rad(axis)))).toBeLessThan(Math.sin(rad(2)));
+    });
+
     test('a COG wandering at rest is not taken for a turn', () => {
         const damping = createLayDamping();
         run(damping, {...NORTH, sog: 0.2, headingTrue: null}, 60);

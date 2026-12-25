@@ -10,6 +10,9 @@ const TURN = 30 * Math.PI / 180;
 const TURN_SPEED = 0.5;
 // How long the course is followed as it is once a turn is noticed, to see it out, ms.
 const TURN_MS = 5000;
+// Heading within this of straight up or down wind, radians, the side the wind is on is left as
+// it was: yawing across the wind is not a tack or a gybe.
+const SIDE_MARGIN = 8 * Math.PI / 180;
 
 const vector = (direction, size) => ({x: size * Math.sin(direction), y: size * Math.cos(direction)});
 const direction = (v) => (Math.atan2(v.x, v.y) + 2 * Math.PI) % (2 * Math.PI);
@@ -65,7 +68,8 @@ function createLayDamping() {
             const w = wind.update(known(twd) ? vector(twd, 1) : null, seconds.wind, now);
 
             const heading = w && known(headingTrue) ? signed(direction(w) - headingTrue) : null;
-            const newSide = heading === null ? null : heading >= 0 ? 'starboard' : 'port';
+            const newSide = heading === null || Math.abs(Math.sin(heading)) < Math.sin(SIDE_MARGIN) ? null
+                : heading >= 0 ? 'starboard' : 'port';
             const tacked = side !== null && newSide !== null && newSide !== side;
             side = newSide ?? side;
             const turned = boat.value && known(cog) && sog >= TURN_SPEED
