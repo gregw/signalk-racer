@@ -2165,12 +2165,10 @@ module.exports = (app) => {
         const node = app.getSelfPath('environment.current');
         const number = (v) => typeof v === 'number' && Number.isFinite(v) ? v : null;
         let drift = null, set = null, magnetic = null, source = null;
-        if (node?.value && typeof node.value === 'object') {
-            if (isRecent(node)) {
-                drift = number(node.value.drift);
-                set = number(node.value.setTrue);
-                magnetic = number(node.value.setMagnetic);
-            }
+        if (node?.value && typeof node.value === 'object' && isRecent(node)) {
+            drift = number(node.value.drift);
+            set = number(node.value.setTrue);
+            magnetic = number(node.value.setMagnetic);
             source = node.$source ?? null;
         } else {
             drift = recentNumber('environment.current.drift');

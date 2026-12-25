@@ -186,6 +186,15 @@ describe('racer lay lines', () => {
         expect(await portCourse(separate(30))).toBeCloseTo(45, 6);
     });
 
+    test('an old current object does not hide live separate paths', async () => {
+        const ago = (minutes) => new Date(Date.now() - minutes * 60000).toISOString();
+        expect(await portCourse({
+            'environment.current': {value: {setTrue: 3 * Math.PI / 2, drift: 1}, timestamp: ago(30)},
+            'environment.current.setTrue': {value: Math.PI / 2, timestamp: ago(0)},
+            'environment.current.drift': {value: 1, timestamp: ago(0)},
+        })).toBeGreaterThan(46);
+    });
+
     test('the point the lay lines are for is published after them', async () => {
         const {plugin, published, moved, selfPaths} = startPlugin();
         await moved();
