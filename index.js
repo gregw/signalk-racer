@@ -17,11 +17,19 @@ module.exports = (app) => {
         // (unfactored) active polar, kept while the active selection is unchanged.
         polarService: null,
         rawPolar: null,
+        layDamping: null,
         // What the last position was measured with, for the webapp's VMG detail page.
         lastVmgInputs: null,
     };
     const geolib = require('geolib')
     const { EXTERNAL_TIMEOUT_MS, externalTimerState, isOwnSource } = require('./timer');
+    // How long a current or leeway is used after its last update. A current changes slowly, and
+    // some sources only update every few minutes, but one that has stopped must not go on
+    // moving lay lines.
+    const MAX_DRIFT_AGE_MS = 10 * 60000;
+    // More leeway than this is taken for this much: at low speeds it can be worked out as
+    // anything, radians.
+    const MAX_LEEWAY = 20 * Math.PI / 180;
     // The beam as a fraction of the length, when design.beam is not known: the same
     // proportion the webapp draws the hull with.
     const HULL_BEAM_RATIO = 0.36;
@@ -119,6 +127,31 @@ module.exports = (app) => {
                 title: 'Show the lay lines to each end of the line in the webapp\'s line view, from the published tack and gybe angles (performance.beatAngle and performance.gybeAngle), or 45 degrees off the wind when they are not published, and the TWD',
                 default: true
             },
+            laylineWindDamping: {
+                type: 'number',
+                title: 'Damping of the true wind direction for the lay lines into the waypoint, in seconds, 0 for none. More is steadier, but slower to show a shift',
+                default: 10
+            },
+            laylineBoatDamping: {
+                type: 'number',
+                title: 'Damping of the COG and SOG for the lay lines into the waypoint, in seconds, 0 for none. It starts afresh on a tack, a gybe or a turn',
+                default: 5
+            },
+            laylineCurrent: {
+                type: 'boolean',
+                title: 'Allow for the current in the lay lines into the waypoint, when it is published on environment.current. A current worked out from the speed through the water is only as good as the log: 5% out looks like 0.3 knots of current at 6 knots',
+                default: true
+            },
+            laylinePublishedLeeway: {
+                type: 'boolean',
+                title: 'Open the lay lines into the waypoint by the leeway, as published on performance.leeway or navigation.leewayAngle. Leave off when the true wind angle and the tack angle have the leeway in them already',
+                default: false
+            },
+            laylineLeeway: {
+                type: 'number',
+                title: 'Leeway in degrees to open the lay lines into a windward waypoint by, when it is not published or not used. 0 for none',
+                default: 0
+            },
             clearance: {
                 type: 'number',
                 title: 'Boat lengths behind the line that a boat outside the start VMG zone, or OCS, approaches the zone from',
@@ -177,6 +210,7 @@ module.exports = (app) => {
     const { v4: uuidv4 } = require('uuid');
     const { courseReview, polarVmc, tackAngles } = require('./course');
     const { laylines } = require('./layline');
+    const { createLayDamping } = require('./damping');
     const pluginVersion = require('./package.json').version;
     const {
         initRacer,
@@ -378,6 +412,65 @@ module.exports = (app) => {
                             "description": "TWA on the next leg of the course",
                             "displayName": "Next TWA",
                             "shortName": "NextTWA",
+                        }
+                    },
+                    {
+                        "path": "navigation.racing.layState",
+                        "value": {
+                            "type": "string",
+                            "description": "How the point being sailed to can be reached: 'beat' or 'run' when it has to be tacked or gybed for, 'laying' when it can be laid on this tack, 'tackToLay' or 'gybeToLay' when it can on the other, 'unreachable' when the current is too strong",
+                            "displayName": "Lay state",
+                            "shortName": "Lay",
+                        }
+                    },
+                    {
+                        "path": "navigation.racing.timeToMark",
+                        "value": {
+                            "type": "number",
+                            "units": "s",
+                            "description": "Time to sail to the point being sailed to, by the lay line when it has to be tacked or gybed for",
+                            "displayName": "Time to mark",
+                            "shortName": "TTM",
+                        }
+                    },
+                    {
+                        "path": "navigation.racing.estimatedTimeOfArrival",
+                        "value": {
+                            "type": "string",
+                            "units": "RFC 3339 (UTC)",
+                            "format": "date-time",
+                            "description": "When the point being sailed to will be reached, from the time to the mark",
+                            "displayName": "Arrival at mark",
+                            "shortName": "ETA",
+                        }
+                    },
+                    {
+                        "path": "navigation.racing.layPoint",
+                        "value": {
+                            "type": "object",
+                            "description": "Position of the point the lay lines, lay state and lay courses are for",
+                            "displayName": "Lay point",
+                            "shortName": "LayPt",
+                        }
+                    },
+                    {
+                        "path": "navigation.racing.layCourse.starboard",
+                        "value": {
+                            "type": "number",
+                            "units": "rad",
+                            "description": "Course over the ground along the starboard tack lay line, allowing for the current",
+                            "displayName": "Lay course starboard",
+                            "shortName": "LayS",
+                        }
+                    },
+                    {
+                        "path": "navigation.racing.layCourse.port",
+                        "value": {
+                            "type": "number",
+                            "units": "rad",
+                            "description": "Course over the ground along the port tack lay line, allowing for the current",
+                            "displayName": "Lay course port",
+                            "shortName": "LayP",
                         }
                     },
                     {
@@ -814,7 +907,7 @@ module.exports = (app) => {
     }
 
     function publishLineList() {
-        const lines = Array.isArray(state.options.lines) ? state.options.lines : [];
+        const lines = namedLines();
 
         const payload = {
             // Stamped so a client can tell which build of the plugin is actually running.
@@ -1761,9 +1854,14 @@ module.exports = (app) => {
         }
     }
     
+    // The named lines in the settings, which leave them out altogether until there is one.
+    function namedLines() {
+        return Array.isArray(state.options.lines) ? state.options.lines : [];
+    }
+
     function getStartLineOptions() {
         app.debug("getStartLineOptions for ", state.startLineName);
-        for (const lineOption of state.options.lines) {
+        for (const lineOption of namedLines()) {
             if (lineOption.startLineName === state.startLineName) {
                 app.debug("lineOption: ", JSON.stringify(lineOption));
                 return lineOption;
@@ -1810,16 +1908,21 @@ module.exports = (app) => {
         return {activeRoute: app.getSelfPath('navigation.course.activeRoute')?.value ?? null, nextPoint};
     }
 
-    // Follow the active route from the Course API, at most every few seconds, as its changes
-    // do not reach a v1 subscription on servers that keep the course only in the v2 API.
-    function checkActiveRoute() {
+    // Follow the active route and the point being sailed to from the Course API: at once when a
+    // subscription says the course has changed, and in case it doesn't, as on servers that keep
+    // the course only in the v2 API, every few seconds.
+    function checkActiveRoute(changed = false) {
         const now = Date.now();
-        if (state.activeRouteChecked && now - state.activeRouteChecked < 5000)
+        if (!changed && state.activeRouteChecked && now - state.activeRouteChecked < 5000)
             return;
         state.activeRouteChecked = now;
         currentCourse().then(({activeRoute, nextPoint}) => {
+            const last = state.nextPoint;
             state.nextPoint = Number.isFinite(nextPoint?.latitude) && Number.isFinite(nextPoint?.longitude)
                 ? nextPoint : null;
+            // The lay lines into the new point now, rather than at the next position.
+            if (last?.latitude !== state.nextPoint?.latitude || last?.longitude !== state.nextPoint?.longitude)
+                processLaylines(app.getSelfPath('navigation.position')?.value);
             const key = activeRoute
                 ? `${activeRoute.href}|${activeRoute.pointIndex}|${activeRoute.reverse}`
                 : null;
@@ -1832,6 +1935,7 @@ module.exports = (app) => {
 
     // The tack and gybe angles for the lay lines, radians, re-resolved every few seconds:
     // as published, else the polar's best VMG angles in the wind, else 45 and 135 degrees.
+    // With a polar, the target speed through the water at any TWA in that wind too, m/s.
     function laylineAngles() {
         const now = Date.now();
         if (!state.laylineAngles || now - state.laylineAngles.at > 5000) {
@@ -1843,7 +1947,12 @@ module.exports = (app) => {
                 polarAngles: polar && tws !== null ? polar.targetAngles(tws) : null,
                 speedAt: polar && tws !== null ? (twa) => polar.speedAt(tws, twa) : null,
             });
-            state.laylineAngles = {at: now, beat: toRadians(angles.beatAngle), gybe: toRadians(angles.gybeAngle)};
+            const beat = toRadians(angles.beatAngle), gybe = toRadians(angles.gybeAngle);
+            const speedAt = polar && tws !== null ? (twa) => {
+                const speed = polar.speedAt(tws, twa);
+                return speed === null ? null : speed * polar.performanceFactor;
+            } : null;
+            state.laylineAngles = {at: now, beat, gybe, speedAt};
         }
         return state.laylineAngles;
     }
@@ -1880,22 +1989,49 @@ module.exports = (app) => {
         };
     }
 
-    // The distance and time to the lay lines into the point being sailed to, on the current
-    // COG and SOG (see layline.js), published on the spec's navigation.racing.layline and
-    // oppositeLayline paths, and cleared once when they can't be worked out.
+    // The distance and time to the lay lines into the point being sailed to, from the bow, on
+    // the COG and SOG now and allowing for the current (see layline.js), published on the
+    // spec's navigation.racing.layline and oppositeLayline paths. With them, the time to the
+    // mark that way, whether it can be laid, and the course over the ground on each tack that
+    // the lay lines run along, to draw them with; and last the point they are all for, as the
+    // course can move on a little before this follows. Cleared once when they can't be worked
+    // out.
+    // The wind, COG and SOG and current are damped for these alone: damping the distances and
+    // times instead would smear them across a tack, where they rightly jump.
     function processLaylines(position) {
+        const damping = (name, otherwise) => {
+            const seconds = state.options?.[name];
+            return Number.isFinite(seconds) && seconds >= 0 ? seconds : otherwise;
+        };
+        state.layDamping ??= createLayDamping();
+        const leeway = publishedLeeway();
+        const damped = state.layDamping.update({
+            cog: selfNumber('navigation.courseOverGroundTrue'),
+            sog: selfNumber('navigation.speedOverGround'),
+            headingTrue: selfNumber('navigation.headingTrue'),
+            twd: selfNumber('environment.wind.directionTrue'),
+            current: state.options?.laylineCurrent === false ? null : currentWithoutLeeway(leeway
+                ?? setLeeway(selfNumber('navigation.headingTrue'), selfNumber('environment.wind.directionTrue'))),
+            leeway,
+        }, {wind: damping('laylineWindDamping', 10), boat: damping('laylineBoatDamping', 5)}, Date.now());
         const mark = state.nextPoint;
         let result = null;
         if (mark && Number.isFinite(position?.latitude) && Number.isFinite(position?.longitude)) {
             const angles = laylineAngles();
+            const bow = bowPosition(position);
+            const bearing = toRadians(geolib.getRhumbLineBearing(bow, mark));
             result = laylines({
-                bearing: toRadians(geolib.getRhumbLineBearing(position, mark)),
-                distance: geolib.getPreciseDistance(position, mark, 0.1),
-                cog: selfNumber('navigation.courseOverGroundTrue'),
-                sog: selfNumber('navigation.speedOverGround'),
-                twd: selfNumber('environment.wind.directionTrue'),
+                bearing,
+                distance: geolib.getPreciseDistance(bow, mark, 0.1),
+                cog: damped.cog,
+                sog: damped.sog,
+                twd: damped.twd,
                 beatAngle: angles.beat,
                 gybeAngle: angles.gybe,
+                headingTrue: selfNumber('navigation.headingTrue'),
+                speedAt: angles.speedAt,
+                current: damped.current,
+                leeway: damped.leeway ?? setLeeway(bearing, damped.twd),
             });
         }
         if (!result && !state.laylinesPublished)
@@ -1906,6 +2042,14 @@ module.exports = (app) => {
             {path: 'navigation.racing.layline.time', value: result?.layline.time ?? null},
             {path: 'navigation.racing.oppositeLayline.distance', value: result?.oppositeLayline.distance ?? null},
             {path: 'navigation.racing.oppositeLayline.time', value: result?.oppositeLayline.time ?? null},
+            {path: 'navigation.racing.layState', value: result?.state ?? null},
+            {path: 'navigation.racing.timeToMark', value: result?.timeToMark ?? null},
+            {path: 'navigation.racing.estimatedTimeOfArrival', value: result?.timeToMark != null
+                ? new Date(Date.now() + result.timeToMark * 1000).toISOString() : null},
+            {path: 'navigation.racing.layCourse.starboard', value: result?.courses.starboard ?? null},
+            {path: 'navigation.racing.layCourse.port', value: result?.courses.port ?? null},
+            {path: 'navigation.racing.layPoint', value: result
+                ? {latitude: mark.latitude, longitude: mark.longitude} : null},
         ]);
     }
 
@@ -1963,27 +2107,79 @@ module.exports = (app) => {
         return result;
     }
 
+    // Whether a node of the data model has been updated lately, or doesn't say.
+    function isRecent(node) {
+        return !(Date.now() - Date.parse(node?.timestamp) > MAX_DRIFT_AGE_MS);
+    }
+
+    function recentNumber(path) {
+        return isRecent(app.getSelfPath(path)) ? selfNumber(path) : null;
+    }
+
+    // signalk-derived-data has no way to tell leeway and current apart: its current has the
+    // leeway in it, and its navigation.leewayAngle, the COG off the heading, has the current.
+    const fromDerivedData = (source) => /^derived-data\b/.test(source ?? '');
+
+    // The leeway published, when it is to be used, radians, unsigned; null otherwise.
+    // performance.leeway, from the heel, first: see fromDerivedData for the other.
+    function publishedLeeway() {
+        if (!state.options?.laylinePublishedLeeway)
+            return null;
+        const leeway = recentNumber('performance.leeway')
+            ?? (fromDerivedData(app.getSelfPath('navigation.leewayAngle')?.$source)
+                ? null : recentNumber('navigation.leewayAngle'));
+        return leeway === null ? null : Math.min(Math.abs(leeway), MAX_LEEWAY);
+    }
+
+    // The current for the lay lines, with the leeway taken out of it when it has it in it: the
+    // boat's own slide to leeward would otherwise count twice on this tack, and still be there
+    // on the other.
+    function currentWithoutLeeway(leeway) {
+        const current = currentNow();
+        const heading = selfNumber('navigation.headingTrue');
+        const stw = selfNumber('navigation.speedThroughWater');
+        const twd = selfNumber('environment.wind.directionTrue');
+        if (!current || !leeway || heading === null || stw === null || twd === null || !fromDerivedData(current.source))
+            return current;
+        const leeward = heading + (Math.sin(twd - heading) >= 0 ? -Math.PI / 2 : Math.PI / 2);
+        const slide = stw * Math.tan(leeway);
+        const east = current.drift * Math.sin(current.set) - slide * Math.sin(leeward);
+        const north = current.drift * Math.cos(current.set) - slide * Math.cos(leeward);
+        return {...current, set: Math.atan2(east, north), drift: Math.hypot(east, north)};
+    }
+
+    // The leeway set by hand, for sailing to windward only: running there is next to none.
+    function setLeeway(direction, twd) {
+        const degrees = state.options?.laylineLeeway;
+        if (!Number.isFinite(degrees) || twd === null || Math.cos(twd - direction) < 0)
+            return 0;
+        return Math.min(Math.abs(toRadians(degrees)), MAX_LEEWAY);
+    }
+
     // The current, as {set, drift, source}: set in radians true (the direction it flows
     // towards), drift in m/s. Either as the spec's environment.current object, or as the
-    // separate paths published by e.g. signalk-derived-data's set and drift. Null if unknown.
+    // separate paths published by e.g. signalk-derived-data's set and drift. A set given only
+    // in magnetic is turned to true with the variation. Null if unknown, or not updated for
+    // MAX_DRIFT_AGE_MS: the data model keeps the last value of a source that has stopped.
     function currentNow() {
         const node = app.getSelfPath('environment.current');
         const number = (v) => typeof v === 'number' && Number.isFinite(v) ? v : null;
-        let drift = null, set = null, source = null;
-        if (node?.value && typeof node.value === 'object') {
+        let drift = null, set = null, magnetic = null, source = null;
+        if (node?.value && typeof node.value === 'object' && isRecent(node)) {
             drift = number(node.value.drift);
             set = number(node.value.setTrue);
+            magnetic = number(node.value.setMagnetic);
             source = node.$source ?? null;
         } else {
-            drift = selfNumber('environment.current.drift');
-            set = selfNumber('environment.current.setTrue');
+            drift = recentNumber('environment.current.drift');
+            set = recentNumber('environment.current.setTrue');
+            magnetic = recentNumber('environment.current.setMagnetic');
             source = app.getSelfPath('environment.current.drift')?.$source ?? null;
-            if (set === null) {
-                const magnetic = selfNumber('environment.current.setMagnetic');
-                const variation = selfNumber('navigation.magneticVariation');
-                if (magnetic !== null && variation !== null)
-                    set = magnetic + variation;
-            }
+        }
+        if (set === null && magnetic !== null) {
+            const variation = selfNumber('navigation.magneticVariation');
+            if (variation !== null)
+                set = magnetic + variation;
         }
         return drift !== null && set !== null ? {set, drift, source} : null;
     }
@@ -2182,6 +2378,24 @@ module.exports = (app) => {
                 }
             );
 
+            // Subscribe to the point being sailed to, wherever the server publishes it. Only for
+            // word that it has changed: the Course API is asked what to.
+            app.subscriptionmanager.subscribe(
+                {
+                    context: 'vessels.' + app.selfId,
+                    subscribe: [
+                        'navigation.course.nextPoint',
+                        'navigation.courseGreatCircle.nextPoint.position',
+                        'navigation.courseRhumbline.nextPoint.position',
+                    ].map(path => ({path, policy: 'instant'}))
+                },
+                unsubscribes,
+                (subscriptionError) => {
+                    app.error('Error:' + subscriptionError)
+                },
+                () => checkActiveRoute(true)
+            );
+
             // Subscribe to Active route.
             app.subscriptionmanager.subscribe(
                 {
@@ -2278,6 +2492,7 @@ module.exports = (app) => {
             state.externalTimerCheck = null;
             state.startLine = null;
             state.polarService = null;
+            state.layDamping = null;
             state.rawPolar = null;
             setPolar(null);
         },

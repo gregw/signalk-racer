@@ -1,3 +1,34 @@
+## Unreleased
+ + Lay lines allow for the current, when `environment.current` is published: they run along the
+   course over the ground on each tack, at the polar's target speed (or, without a polar, the
+   speed through the water now). A current not updated for 10 minutes is ignored. The new setting
+   `laylineCurrent` (on by default) leaves it out, e.g. when the log is not calibrated
+ + With a polar, the time to the opposite lay line is at the target speed rather than the SOG now
+ + A current with only a magnetic set is used, with `navigation.magneticVariation`, however it is
+   published
+ + The lay lines can allow for leeway, off by default: as published on `performance.leeway` or
+   `navigation.leewayAngle` with the new setting `laylinePublishedLeeway`, or an angle of your own for
+   windward waypoints, `laylineLeeway`. Leave both off when the instruments' true wind angle has
+   the leeway in it already. From signalk-derived-data use its Leeway: its Leeway Angle has the
+   current in it, and is ignored. Its current has the leeway in it, which is taken out
+ + The lay lines are steadier: the wind direction, the COG and SOG, and the current are damped for
+   them alone. New settings `laylineWindDamping` (10 seconds) and `laylineBoatDamping` (5 seconds),
+   0 for none; the COG and SOG start afresh on a tack, a gybe or a turn. The current is damped
+   over 30 seconds
+ + New path `navigation.racing.layState`: `beat` or `run` while the point being sailed to has to be
+   tacked or gybed for, `laying` when it can be laid on this tack, `tackToLay` or `gybeToLay`
+   when it can on the other, `unreachable` when the current is too strong to make it good
+ + New paths `navigation.racing.timeToMark` and `navigation.racing.estimatedTimeOfArrival`: the time to
+   the point being sailed to, by the lay line while it has to be tacked or gybed for, and when
+   that is; on the LAYS page as TTM / ETA. Nothing is added for the tack itself
+ + New paths `navigation.racing.layCourse.starboard` and `navigation.racing.layCourse.port`: the
+   lay lines' courses over the ground, and `navigation.racing.layPoint`: the point they are for
+ + The lay lines follow the course on to the next point at once, rather than within 5 seconds
+ + The lay lines are measured from the bow, and BTW and DTW on the LAYS page with them
+ + Webapp: LAYS page draws the lay lines along those courses, and when the waypoint can be laid,
+   on a reach or having overstood, shows the way straight to it instead of a negative lay line
+ + Fixed: with no named lines in the settings, the start line was not found from its waypoints
+
 ## 2.1.0 External start timer
  + An external start timer: racer follows another plugin's `navigation.racing.startTime`,
    `timeToStart` and `status` (or `raceStatus`) as its own: a Garmin race timer through

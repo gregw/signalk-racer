@@ -67,6 +67,78 @@
         return m >= 1852 ? (m / 1852).toFixed(m >= 18520 ? 0 : 1) + 'nm' : Math.round(m) + 'm';
     }
 
+    /** Where the bow is, which the plugin measures the lay lines from, as far as is known. */
+    function bow(nav) {
+        const heading = RacerDraw.finite(nav.headingTrue) ? nav.headingTrue : nav.cog;
+        if (!(nav.boatLength > 0) || !RacerDraw.finite(heading)) return nav.position;
+        const forward = nav.boatLength / 2 / EARTH_RADIUS * 180 / Math.PI;
+        const lat = nav.position.latitude;
+        return {
+            latitude: lat + forward * Math.cos(heading),
+            longitude: nav.position.longitude + forward * Math.sin(heading) / Math.cos(lat * Math.PI / 180)
+        };
+    }
+
+    /** The rhumb line from the bow to the waypoint, or null when either is unknown. */
+    function toMark(nav) {
+        return isPosition(nav.position) && isPosition(nav.mark) ? rhumb(bow(nav), nav.mark) : null;
+    }
+
+    /**
+     * Whether what the plugin publishes is for the waypoint shown: it follows the course a few
+     * seconds after the page does, and until then its lay lines are the last waypoint's.
+     */
+    function isForMark(nav) {
+        return isPosition(nav.layPoint) && isPosition(nav.mark)
+            && Math.abs(nav.layPoint.latitude - nav.mark.latitude) < 1e-7
+            && Math.abs(nav.layPoint.longitude - nav.mark.longitude) < 1e-7;
+    }
+
+    /**
+     * The figures under the drawing: two for the lay lines, each a label, a time (s), a
+     * distance (m) and a tooltip, and the time to the waypoint (s) and of arrival there. While the waypoint has to be tacked or gybed for, the lay lines as published.
+     * When it can be laid there is no lay line to wait for: the way straight to it, and how
+     * far beyond the lay line the boat is, which on a reach is only to be expected.
+     */
+    function readout(nav) {
+        const ours = isForMark(nav), none = {time: null, distance: null};
+        const lay = ours && nav.layline || none, other = ours && nav.oppositeLayline || none;
+        const state = ours ? nav.layState : null;
+        const onTack = state === 'laying';
+        const toLay = {tackToLay: 'Tack to Lay', gybeToLay: 'Gybe to Lay'}[state];
+        const to = toMark(nav);
+        const mark = {time: ours && nav.timeToMark || null, arrival: ours && nav.arrival || null};
+        if ((!onTack && !toLay && state !== 'unreachable') || !to) {
+            return {
+                mark: mark,
+                first: {label: 'Lay Line', time: lay.time, distance: lay.distance,
+                    title: 'Sailing on at the COG and SOG: the time and distance to the lay line on the other tack, negative when past it'},
+                second: {label: 'Other Lay', time: other.time, distance: other.distance,
+                    title: 'Tacking or gybing now: the time and distance to the lay line on this tack, negative when past it'},
+            };
+        }
+        if (state === 'unreachable') {
+            return {
+                mark: mark,
+                first: {label: 'Can\'t Lay', time: null, distance: to.distance,
+                    title: 'The current is too strong to make good a course to the waypoint: the distance straight to it'},
+                second: {label: 'Other Lay', time: null, distance: null, title: 'There are no lay lines'},
+            };
+        }
+        const past = [lay, other].find(function (l) { return l.distance < 0; }) || {};
+        const size = function (v) { return RacerDraw.finite(v) ? Math.abs(v) : null; };
+        return {
+            mark: mark,
+            first: onTack
+                ? {label: 'Laying', time: mark.time, distance: to.distance,
+                    title: 'The waypoint can be laid on this tack: the time at the speed closing on it now, and the distance, straight to it'}
+                : {label: toLay, time: mark.time, distance: to.distance,
+                    title: 'The waypoint can be laid on the other tack: the time and distance straight to it from here'},
+            second: {label: 'Overstood', time: size(past.time), distance: size(past.distance),
+                title: 'How far beyond the lay line the boat is, back along its course. On a reach it always is'},
+        };
+    }
+
     function create(svg) {
         let frame = null;
 
@@ -167,17 +239,22 @@
             }
 
             // The lay lines into the waypoint: close hauled when it is upwind, at the gybe
-            // angle when it is downwind. Starboard tack green, port red.
-            if (RacerDraw.finite(nav.twd)) {
+            // angle when it is downwind. Along the courses over the ground the plugin works
+            // out, which allow for the current, so the drawing agrees with its distances;
+            // without them, at the headings. None when it has none for this mark. Starboard tack
+            // green, port red.
+            const made = isForMark(nav) && nav.layCourse || {};
+            const known = RacerDraw.finite(made.starboard) && RacerDraw.finite(made.port);
+            if (RacerDraw.finite(nav.twd) && (known || !isForMark(nav))) {
                 const angles = RacerDraw.layAngles(nav);
                 const towards = boat ? Math.atan2(-boat.e, -boat.n) : f.rot;
                 const off = Math.abs(Math.atan2(Math.sin(nav.twd - towards), Math.cos(nav.twd - towards)));
                 const angle = off <= Math.PI / 2 ? angles.beat : angles.gybe;
-                [{h: nav.twd - angle, colour: COLOUR.stb, tack: 'Starboard'},
-                    {h: nav.twd + angle, colour: COLOUR.port, tack: 'Port'}].forEach(function (lay) {
-                    // Back from the waypoint, the way a boat on this heading comes from.
+                [{h: known ? made.starboard : nav.twd - angle, colour: COLOUR.stb, tack: 'Starboard'},
+                    {h: known ? made.port : nav.twd + angle, colour: COLOUR.port, tack: 'Port'}].forEach(function (lay) {
+                    // Back from the waypoint, the way a boat on this course comes from.
                     const d = toScreen(lay.h);
-                    parts.push('<g><title>' + lay.tack + ' tack lay line, heading '
+                    parts.push('<g><title>' + lay.tack + ' tack lay line, course '
                         + RacerDraw.bearingText(lay.h) + '</title>');
                     line(mark.x, mark.y, mark.x - d.x * far, mark.y - d.y * far, lay.colour, 2, 0.7, '12 7');
                     parts.push('</g>');
@@ -251,5 +328,5 @@
         return {render: render};
     }
 
-    global.RacerLaylineView = {create: create, rhumb: rhumb, formatMetres: formatMetres};
+    global.RacerLaylineView = {create: create, rhumb: rhumb, toMark: toMark, readout: readout, formatMetres: formatMetres};
 })(window);
