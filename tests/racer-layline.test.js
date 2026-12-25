@@ -91,3 +91,144 @@ describe('laylines', () => {
         expect(result.layline.time).toBeNull();
     });
 });
+
+// A mile dead to windward on starboard, at 42 degrees and 6 knots through the water, over the
+// ground in the current given. The expected figures are the two tacks' velocities over the
+// ground, solved for the time on each that makes good the mark.
+describe('laylines in a current', () => {
+    const KN = 0.514444;
+    const vector = (heading, speed) => ({x: speed * Math.sin(heading), y: speed * Math.cos(heading)});
+    const boat = ({set, drift, bearing = 0, heading = -42, stw = 6, ...rest}) => {
+        const water = vector(rad(heading), stw * KN), flow = vector(rad(set), drift * KN);
+        const over = {x: water.x + flow.x, y: water.y + flow.y};
+        return {
+            twd: 0, beatAngle: rad(42), gybeAngle: rad(150), bearing: rad(bearing), distance: 1852,
+            cog: Math.atan2(over.x, over.y), sog: Math.hypot(over.x, over.y),
+            current: {set: rad(set), drift: drift * KN}, ...rest,
+        };
+    };
+
+    test.each([
+        ['east', 90, 1396, 504, 1046, 303],
+        ['west', 270, 1046, 303, 1396, 504],
+        ['south, against the boat', 180, 1419, 520, 1419, 520],
+        ['north, with the boat', 0, 1149, 330, 1149, 330],
+    ])('flowing %s', (name, set, distance, time, oppositeDistance, oppositeTime) => {
+        const result = laylines(boat({set, drift: 1, speedAt: () => 6 * KN}));
+        expect(Math.abs(result.layline.distance - distance)).toBeLessThan(1);
+        expect(Math.abs(result.layline.time - time)).toBeLessThan(1);
+        expect(Math.abs(result.oppositeLayline.distance - oppositeDistance)).toBeLessThan(1);
+        expect(Math.abs(result.oppositeLayline.time - oppositeTime)).toBeLessThan(1);
+    });
+
+    test('without a target speed, the boat is taken to keep its speed through the water', () => {
+        const result = laylines(boat({set: 90, drift: 1}));
+        expect(Math.abs(result.layline.distance - 1396)).toBeLessThan(1);
+        expect(Math.abs(result.oppositeLayline.time - 303)).toBeLessThan(1);
+    });
+
+    test('the course over the ground on each tack', () => {
+        const {courses} = laylines(boat({set: 90, drift: 1, speedAt: () => 6 * KN}));
+        expect(courses.port * 180 / Math.PI).toBeCloseTo(48.4, 1);
+        expect(courses.starboard * 180 / Math.PI).toBeCloseTo(325.94, 1);
+    });
+
+    test('the current decides which marks can be laid', () => {
+        const west = {set: 270, drift: 1, speedAt: () => 6 * KN}, east = {...west, set: 90};
+        const still = {...west, drift: 0};
+        // 45 degrees off the wind is laid in still water, but not when set up to windward of it.
+        expect(laylines(boat({...still, bearing: -45})).state).toBe('laying');
+        expect(laylines(boat({...west, bearing: -45})).state).toBe('beat');
+        // 38 degrees off is not, but is when set down on to it.
+        expect(laylines(boat({...still, bearing: -38})).state).toBe('beat');
+        expect(laylines(boat({...east, bearing: -38})).state).toBe('laying');
+    });
+
+    test('the tack is the one sailed through the water, not the one the COG looks to be on', () => {
+        // Running on starboard at 3 knots, set across the wind's axis by 2.5 knots of current.
+        const result = laylines(boat({set: 90, drift: 2.5, heading: 210, stw: 3, bearing: 120, speedAt: () => 3 * KN}));
+        expect(result.tack).toBe('starboard');
+    });
+
+    const none = {distance: null, time: null};
+
+    test('no lay lines when the current sets the boat back faster than it can beat', () => {
+        const result = laylines(boat({set: 180, drift: 6, speedAt: () => 6 * KN}));
+        expect(result).toMatchObject({state: 'unreachable', courses: {starboard: null, port: null},
+            layline: none, oppositeLayline: none});
+    });
+
+    test('a mark abeam can be laid in a current too strong to beat against, by a boat fast enough reaching', () => {
+        // Close hauled, 6 knots at 42 degrees makes 4.5 to windward against 5; 10 at 55 makes 5.7.
+        const reacher = (reaching) => laylines(boat({set: 180, drift: 5, heading: -55, stw: 10, bearing: -85,
+            speedAt: (twa) => (twa > rad(50) ? reaching : 6) * KN}));
+        expect(reacher(10)).toMatchObject({state: 'laying', courses: {starboard: null, port: null}});
+        expect(reacher(6).state).toBe('unreachable');
+    });
+
+    test('a mark up a cross current faster than the boat can not be reached', () => {
+        const slow = {set: 90, drift: 2, stw: 1.5, heading: -80, bearing: -80};
+        expect(laylines(boat({...slow, speedAt: () => 1.5 * KN}))).toMatchObject({state: 'unreachable',
+            courses: {starboard: null, port: null}, layline: none, oppositeLayline: none});
+        // Unless it is faster reaching than it is close hauled.
+        expect(laylines(boat({...slow, speedAt: (twa) => (twa > rad(60) ? 3 : 1.5) * KN})).state).toBe('laying');
+    });
+
+    test('the other tack is timed the same with no current as with a trace of one', () => {
+        const time = (drift) => laylines(boat({set: 90, drift, stw: 3, speedAt: () => 6 * KN})).oppositeLayline.time;
+        expect(time(0)).toBeCloseTo(time(0.001), 0);
+    });
+
+    test('becalmed in a current, the tack is the heading\'s, not the drift\'s', () => {
+        // Drifting west, which looks like starboard, with the wind on the port side.
+        const adrift = {set: 270, drift: 0.5, stw: 0, bearing: 60, speedAt: () => 6 * KN};
+        expect(laylines(boat({...adrift, headingTrue: rad(50)}))).toMatchObject({tack: 'port', state: 'laying'});
+        // Without a heading there is no telling which tack it is on.
+        expect(laylines(boat(adrift))).toMatchObject({tack: null, state: null, layline: none, oppositeLayline: none});
+        expect(laylines(boat({...adrift, bearing: 0})).state).toBe('beat');
+    });
+
+    test('nothing is said of a boat with no speed to go by in a current', () => {
+        expect(laylines(boat({set: 270, drift: 0.5, stw: 0, headingTrue: 0}))).toMatchObject({state: null,
+            courses: {starboard: null, port: null}, layline: none, oppositeLayline: none});
+    });
+});
+
+describe('whether the mark can be laid', () => {
+    const at = (bearing, cog) => laylines({...base, bearing: rad(bearing), distance: 1000, cog: rad(cog)}).state;
+
+    test('inside the lay lines it has to be tacked or gybed for', () => {
+        expect(at(0, 315)).toBe('beat');
+        expect(at(180, 225)).toBe('run');
+        expect(at(215, 225)).toBe('run');
+    });
+
+    test('a reach is laid on the tack with the mark on it', () => {
+        expect(at(300, 300)).toBe('laying');
+        expect(at(60, 60)).toBe('laying');
+        expect(at(250, 250)).toBe('laying');
+    });
+
+    test('on the other tack, tack or gybe to lay it', () => {
+        expect(at(60, 315)).toBe('tackToLay');
+        expect(at(110, 225)).toBe('gybeToLay');
+    });
+
+    test('running dead downwind, every mark downwind is laid', () => {
+        const run = (bearing, cog) => laylines({...base, gybeAngle: Math.PI, bearing: rad(bearing),
+            distance: 1000, cog: rad(cog)}).state;
+        expect(run(160, 160)).toBe('laying');
+        expect(run(180, 180)).toBe('laying');
+        expect(run(180, 175)).toBe('laying');
+        expect(run(160, 200)).toBe('gybeToLay');
+    });
+
+    test('laying it, the time straight to it at the speed closing on it', () => {
+        const time = (cog) => laylines({...base, bearing: rad(60), distance: 1000, cog: rad(cog)}).markTime;
+        expect(time(60)).toBeCloseTo(200, 6);
+        expect(time(120)).toBeCloseTo(400, 6);
+        // Sailing away from it, and on the tack that does not lay it.
+        expect(time(170)).toBeNull();
+        expect(time(315)).toBeNull();
+    });
+});

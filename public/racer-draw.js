@@ -132,41 +132,52 @@
             .then(function () { if (done) done(); });
     }
 
-    /** The Signal K paths the current may be published on, to subscribe to. */
-    const CURRENT_PATHS = ['environment.current', 'environment.current.setTrue', 'environment.current.drift'];
+    /** The Signal K paths the current may be published on, and the variation for a magnetic set, to subscribe to. */
+    const CURRENT_PATHS = ['environment.current', 'environment.current.setTrue', 'environment.current.setMagnetic',
+        'environment.current.drift', 'navigation.magneticVariation'];
 
     /**
      * Fold a delta value into nav.current ({set, drift}, set the way it flows, rad true, drift
      * m/s), either as the spec's environment.current object or the separate set and drift
-     * paths of e.g. signalk-derived-data. Returns whether the path was a current one.
+     * paths of e.g. signalk-derived-data. A set only given in magnetic is turned to true with
+     * the variation. Returns whether the path was one of CURRENT_PATHS.
      */
     function takeCurrent(nav, path, value) {
-        const parts = nav.currentParts || (nav.currentParts = {set: null, drift: null});
+        const parts = nav.currentParts || (nav.currentParts = {set: null, magnetic: null, drift: null, variation: null});
         if (path === 'environment.current') {
             if (value && typeof value === 'object') {
                 parts.set = finite(value.setTrue) ? value.setTrue : null;
+                parts.magnetic = finite(value.setMagnetic) ? value.setMagnetic : null;
                 parts.drift = finite(value.drift) ? value.drift : null;
             } else {
-                parts.set = parts.drift = null;
+                parts.set = parts.magnetic = parts.drift = null;
             }
         } else if (path === 'environment.current.setTrue') {
             parts.set = finite(value) ? value : null;
+        } else if (path === 'environment.current.setMagnetic') {
+            parts.magnetic = finite(value) ? value : null;
+        } else if (path === 'navigation.magneticVariation') {
+            parts.variation = finite(value) ? value : null;
         } else if (path === 'environment.current.drift') {
             parts.drift = finite(value) ? value : null;
         } else {
             return false;
         }
-        nav.current = parts.set != null && parts.drift != null ? {set: parts.set, drift: parts.drift} : null;
+        const set = parts.set != null ? parts.set
+            : parts.magnetic != null && parts.variation != null ? parts.magnetic + parts.variation : null;
+        nav.current = set != null && parts.drift != null ? {set: set, drift: parts.drift} : null;
         return true;
     }
 
-    /** The same from a REST tree of vessels/self/environment. */
-    function currentFromTree(nav, environment) {
+    /** The same from a REST tree of vessels/self/environment, and the variation when known. */
+    function currentFromTree(nav, environment, variation) {
+        if (finite(variation)) takeCurrent(nav, 'navigation.magneticVariation', variation);
         const node = environment && environment.current;
         if (!node) return;
         if (node.value && typeof node.value === 'object') takeCurrent(nav, 'environment.current', node.value);
         else {
             if (node.setTrue) takeCurrent(nav, 'environment.current.setTrue', node.setTrue.value);
+            if (node.setMagnetic) takeCurrent(nav, 'environment.current.setMagnetic', node.setMagnetic.value);
             if (node.drift) takeCurrent(nav, 'environment.current.drift', node.drift.value);
         }
     }

@@ -58,11 +58,12 @@
     </div>
 </div>
 <div class="stats">
-    <div class="stat" title="Sailing on at the COG and SOG: the time and distance to the lay line on the other tack, negative when past it">
+    <!-- The labels and tooltips follow whether the waypoint can be laid: see readout() in layline-view.js. -->
+    <div class="stat" id="lay">
         <div class="stat-label">Lay Line</div>
         <div class="stat-value"><span id="layTime">--:--</span> <span id="layDistance">--</span></div>
     </div>
-    <div class="stat" title="Tacking or gybing now: the time and distance to the lay line on this tack, at the SOG, negative when past it">
+    <div class="stat" id="opp">
         <div class="stat-label">Other Lay</div>
         <div class="stat-value"><span id="oppTime">--:--</span> <span id="oppDistance">--</span></div>
     </div>
@@ -88,6 +89,9 @@
         // As the plugin publishes them: distances m, times s.
         layline: {distance: null, time: null},
         oppositeLayline: {distance: null, time: null},
+        // Whether the waypoint can be laid, the time straight to it if so, the lay lines'
+        // courses over the ground, rad, and the waypoint all of these are for.
+        layState: null, layTime: null, layCourse: {starboard: null, port: null}, layPoint: null,
     };
 
     // The track is kept in the browser, so it survives a reload of the page but only
@@ -146,21 +150,25 @@
 
     function renderStats() {
         const btw = document.getElementById('btw'), dtw = document.getElementById('dtw');
-        const known = nav.mark && nav.position && typeof nav.position.latitude === 'number';
-        const to = known ? RacerLaylineView.rhumb(nav.position, nav.mark) : null;
+        // From the bow, as the lay lines are.
+        const to = RacerLaylineView.toMark(nav);
         btw.textContent = to ? Math.round(to.bearing * 180 / Math.PI) % 360 + '°' : '---°';
         dtw.textContent = to ? RacerLaylineView.formatMetres(to.distance) : '--';
 
         // Negative, past the lay line, in amber.
-        const show = (lay, time, distance) => {
-            const t = document.getElementById(time), d = document.getElementById(distance);
-            t.textContent = formatTime(lay.time);
-            d.textContent = lay.distance == null ? '--'
-                : (lay.distance < 0 ? '-' : '') + RacerLaylineView.formatMetres(Math.abs(lay.distance));
-            t.style.color = d.style.color = lay.distance != null && lay.distance < 0 ? 'var(--warn)' : '';
+        const show = (figure, id) => {
+            const stat = document.getElementById(id);
+            const t = document.getElementById(id + 'Time'), d = document.getElementById(id + 'Distance');
+            stat.title = figure.title;
+            stat.querySelector('.stat-label').textContent = figure.label;
+            t.textContent = formatTime(figure.time);
+            d.textContent = figure.distance == null ? '--'
+                : (figure.distance < 0 ? '-' : '') + RacerLaylineView.formatMetres(Math.abs(figure.distance));
+            t.style.color = d.style.color = figure.distance != null && figure.distance < 0 ? 'var(--warn)' : '';
         };
-        show(nav.layline, 'layTime', 'layDistance');
-        show(nav.oppositeLayline, 'oppTime', 'oppDistance');
+        const {first, second} = RacerLaylineView.readout(nav);
+        show(first, 'lay');
+        show(second, 'opp');
     }
 
     function formatTime(seconds) {
@@ -217,7 +225,7 @@
                 nav.gybeAngle = nav.gybeAngle ?? leaf(perf.gybeAngle);
                 const length = leaf((self.design || {}).length);
                 nav.boatLength = nav.boatLength ?? (typeof length === 'number' ? length : length && length.overall);
-                if (!nav.current) RacerDraw.currentFromTree(nav, self.environment);
+                if (!nav.current) RacerDraw.currentFromTree(nav, self.environment, leaf(n.magneticVariation));
                 scheduleRender();
             })
             .catch(() => {});
@@ -240,8 +248,13 @@
                     {path: 'design.length', period: 10000},
                     {path: 'performance.beatAngle', period: 5000},
                     {path: 'performance.gybeAngle', period: 5000},
-                    {path: 'navigation.racing.layline.*', period: 1000},
-                    {path: 'navigation.racing.oppositeLayline.*', period: 1000},
+                    // As they come, in order: the point they are for is sent last.
+                    {path: 'navigation.racing.layline.*', policy: 'instant'},
+                    {path: 'navigation.racing.oppositeLayline.*', policy: 'instant'},
+                    {path: 'navigation.racing.layState', policy: 'instant'},
+                    {path: 'navigation.racing.layTime', policy: 'instant'},
+                    {path: 'navigation.racing.layCourse.*', policy: 'instant'},
+                    {path: 'navigation.racing.layPoint', policy: 'instant'},
                     ...RacerDraw.CURRENT_PATHS.map(path => ({path, period: 5000})),
                 ]
             }));
@@ -269,6 +282,11 @@
                     case 'navigation.racing.layline.time': nav.layline.time = value; break;
                     case 'navigation.racing.oppositeLayline.distance': nav.oppositeLayline.distance = value; break;
                     case 'navigation.racing.oppositeLayline.time': nav.oppositeLayline.time = value; break;
+                    case 'navigation.racing.layState': nav.layState = value; break;
+                    case 'navigation.racing.layTime': nav.layTime = value; break;
+                    case 'navigation.racing.layPoint': nav.layPoint = value; break;
+                    case 'navigation.racing.layCourse.starboard': nav.layCourse.starboard = value; break;
+                    case 'navigation.racing.layCourse.port': nav.layCourse.port = value; break;
                     default: if (!RacerDraw.takeCurrent(nav, path, value)) return;
                 }
                 scheduleRender();

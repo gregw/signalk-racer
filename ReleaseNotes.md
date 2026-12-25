@@ -1,3 +1,24 @@
+## Unreleased
+ + Lay lines allow for the current, when `environment.current` is published: they run along the
+   course over the ground on each tack, at the polar's target speed (or, without a polar, the
+   speed through the water now). A current not updated for 10 minutes is ignored
+ + With a polar, the time to the opposite lay line is at the target speed rather than the SOG now
+ + A current with only a magnetic set is used, with `navigation.magneticVariation`, however it is
+   published
+ + The lay lines are steadier: the wind direction, the COG and SOG, and the current are damped for
+   them alone. New settings `laylineWindDamping` (10 seconds) and `laylineBoatDamping` (5 seconds),
+   0 for none; the COG and SOG start afresh on a tack, a gybe or a turn. The current is damped
+   over 30 seconds
+ + New path `navigation.racing.layState`: `beat` or `run` while the point being sailed to has to be
+   tacked or gybed for, `laying` when it can be laid on this tack, `tackToLay` or `gybeToLay`
+   when it can on the other, `unreachable` when the current is too strong to make it good
+ + New path `navigation.racing.layTime`: the time straight to the point while `laying` it
+ + New paths `navigation.racing.layCourse.starboard` and `navigation.racing.layCourse.port`: the
+   lay lines' courses over the ground, and `navigation.racing.layPoint`: the point they are for
+ + The lay lines are measured from the bow, and BTW and DTW on the LAYS page with them
+ + Webapp: LAYS page draws the lay lines along those courses, and when the waypoint can be laid,
+   on a reach or having overstood, shows the way straight to it instead of a negative lay line
+
 ## 2.1.0 External start timer
  + An external start timer: racer follows another plugin's `navigation.racing.startTime`,
    `timeToStart` and `status` (or `raceStatus`) as its own: a Garmin race timer through

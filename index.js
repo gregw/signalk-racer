@@ -17,11 +17,15 @@ module.exports = (app) => {
         // (unfactored) active polar, kept while the active selection is unchanged.
         polarService: null,
         rawPolar: null,
+        layDamping: null,
         // What the last position was measured with, for the webapp's VMG detail page.
         lastVmgInputs: null,
     };
     const geolib = require('geolib')
     const { EXTERNAL_TIMEOUT_MS, externalTimerState, isOwnSource } = require('./timer');
+    // How long a current is used after its last update. It changes slowly, and some sources
+    // only update every few minutes, but one that has stopped must not go on moving lay lines.
+    const MAX_CURRENT_AGE_MS = 10 * 60000;
     // The beam as a fraction of the length, when design.beam is not known: the same
     // proportion the webapp draws the hull with.
     const HULL_BEAM_RATIO = 0.36;
@@ -119,6 +123,16 @@ module.exports = (app) => {
                 title: 'Show the lay lines to each end of the line in the webapp\'s line view, from the published tack and gybe angles (performance.beatAngle and performance.gybeAngle), or 45 degrees off the wind when they are not published, and the TWD',
                 default: true
             },
+            laylineWindDamping: {
+                type: 'number',
+                title: 'Damping of the true wind direction for the lay lines into the waypoint, in seconds, 0 for none. More is steadier, but slower to show a shift',
+                default: 10
+            },
+            laylineBoatDamping: {
+                type: 'number',
+                title: 'Damping of the COG and SOG for the lay lines into the waypoint, in seconds, 0 for none. It starts afresh on a tack, a gybe or a turn',
+                default: 5
+            },
             clearance: {
                 type: 'number',
                 title: 'Boat lengths behind the line that a boat outside the start VMG zone, or OCS, approaches the zone from',
@@ -177,6 +191,7 @@ module.exports = (app) => {
     const { v4: uuidv4 } = require('uuid');
     const { courseReview, polarVmc, tackAngles } = require('./course');
     const { laylines } = require('./layline');
+    const { createLayDamping } = require('./damping');
     const pluginVersion = require('./package.json').version;
     const {
         initRacer,
@@ -378,6 +393,54 @@ module.exports = (app) => {
                             "description": "TWA on the next leg of the course",
                             "displayName": "Next TWA",
                             "shortName": "NextTWA",
+                        }
+                    },
+                    {
+                        "path": "navigation.racing.layState",
+                        "value": {
+                            "type": "string",
+                            "description": "How the point being sailed to can be reached: 'beat' or 'run' when it has to be tacked or gybed for, 'laying' when it can be laid on this tack, 'tackToLay' or 'gybeToLay' when it can on the other, 'unreachable' when the current is too strong",
+                            "displayName": "Lay state",
+                            "shortName": "Lay",
+                        }
+                    },
+                    {
+                        "path": "navigation.racing.layTime",
+                        "value": {
+                            "type": "number",
+                            "units": "s",
+                            "description": "Time straight to the point being sailed to while it can be laid on this tack, at the speed closing on it now",
+                            "displayName": "Lay time",
+                            "shortName": "LayT",
+                        }
+                    },
+                    {
+                        "path": "navigation.racing.layPoint",
+                        "value": {
+                            "type": "object",
+                            "description": "Position of the point the lay lines, lay state and lay courses are for",
+                            "displayName": "Lay point",
+                            "shortName": "LayPt",
+                        }
+                    },
+                    {
+                        "path": "navigation.racing.layCourse.starboard",
+                        "value": {
+                            "type": "number",
+                            "units": "rad",
+                            "description": "Course over the ground along the starboard tack lay line, allowing for the current",
+                            "displayName": "Lay course starboard",
+                            "shortName": "LayS",
+                        }
+                    },
+                    {
+                        "path": "navigation.racing.layCourse.port",
+                        "value": {
+                            "type": "number",
+                            "units": "rad",
+                            "description": "Course over the ground along the port tack lay line, allowing for the current",
+                            "displayName": "Lay course port",
+                            "shortName": "LayP",
                         }
                     },
                     {
@@ -1832,6 +1895,7 @@ module.exports = (app) => {
 
     // The tack and gybe angles for the lay lines, radians, re-resolved every few seconds:
     // as published, else the polar's best VMG angles in the wind, else 45 and 135 degrees.
+    // With a polar, the target speed through the water at any TWA in that wind too, m/s.
     function laylineAngles() {
         const now = Date.now();
         if (!state.laylineAngles || now - state.laylineAngles.at > 5000) {
@@ -1843,7 +1907,12 @@ module.exports = (app) => {
                 polarAngles: polar && tws !== null ? polar.targetAngles(tws) : null,
                 speedAt: polar && tws !== null ? (twa) => polar.speedAt(tws, twa) : null,
             });
-            state.laylineAngles = {at: now, beat: toRadians(angles.beatAngle), gybe: toRadians(angles.gybeAngle)};
+            const beat = toRadians(angles.beatAngle), gybe = toRadians(angles.gybeAngle);
+            const speedAt = polar && tws !== null ? (twa) => {
+                const speed = polar.speedAt(tws, twa);
+                return speed === null ? null : speed * polar.performanceFactor;
+            } : null;
+            state.laylineAngles = {at: now, beat, gybe, speedAt};
         }
         return state.laylineAngles;
     }
@@ -1880,22 +1949,43 @@ module.exports = (app) => {
         };
     }
 
-    // The distance and time to the lay lines into the point being sailed to, on the current
-    // COG and SOG (see layline.js), published on the spec's navigation.racing.layline and
-    // oppositeLayline paths, and cleared once when they can't be worked out.
+    // The distance and time to the lay lines into the point being sailed to, from the bow, on
+    // the COG and SOG now and allowing for the current (see layline.js), published on the
+    // spec's navigation.racing.layline and oppositeLayline paths. With them, whether the mark
+    // can be laid, and the course over the ground on each tack that the lay lines run along,
+    // to draw them with; and last the point they are all for, as the course can move on up to
+    // a few seconds before this follows. Cleared once when they can't be worked out.
+    // The wind, COG and SOG and current are damped for these alone: damping the distances and
+    // times instead would smear them across a tack, where they rightly jump.
     function processLaylines(position) {
+        const damping = (name, otherwise) => {
+            const seconds = state.options?.[name];
+            return Number.isFinite(seconds) && seconds >= 0 ? seconds : otherwise;
+        };
+        state.layDamping ??= createLayDamping();
+        const damped = state.layDamping.update({
+            cog: selfNumber('navigation.courseOverGroundTrue'),
+            sog: selfNumber('navigation.speedOverGround'),
+            headingTrue: selfNumber('navigation.headingTrue'),
+            twd: selfNumber('environment.wind.directionTrue'),
+            current: currentNow(),
+        }, {wind: damping('laylineWindDamping', 10), boat: damping('laylineBoatDamping', 5)}, Date.now());
         const mark = state.nextPoint;
         let result = null;
         if (mark && Number.isFinite(position?.latitude) && Number.isFinite(position?.longitude)) {
             const angles = laylineAngles();
+            const bow = bowPosition(position);
             result = laylines({
-                bearing: toRadians(geolib.getRhumbLineBearing(position, mark)),
-                distance: geolib.getPreciseDistance(position, mark, 0.1),
-                cog: selfNumber('navigation.courseOverGroundTrue'),
-                sog: selfNumber('navigation.speedOverGround'),
-                twd: selfNumber('environment.wind.directionTrue'),
+                bearing: toRadians(geolib.getRhumbLineBearing(bow, mark)),
+                distance: geolib.getPreciseDistance(bow, mark, 0.1),
+                cog: damped.cog,
+                sog: damped.sog,
+                twd: damped.twd,
                 beatAngle: angles.beat,
                 gybeAngle: angles.gybe,
+                headingTrue: selfNumber('navigation.headingTrue'),
+                speedAt: angles.speedAt,
+                current: damped.current,
             });
         }
         if (!result && !state.laylinesPublished)
@@ -1906,6 +1996,12 @@ module.exports = (app) => {
             {path: 'navigation.racing.layline.time', value: result?.layline.time ?? null},
             {path: 'navigation.racing.oppositeLayline.distance', value: result?.oppositeLayline.distance ?? null},
             {path: 'navigation.racing.oppositeLayline.time', value: result?.oppositeLayline.time ?? null},
+            {path: 'navigation.racing.layState', value: result?.state ?? null},
+            {path: 'navigation.racing.layTime', value: result?.markTime ?? null},
+            {path: 'navigation.racing.layCourse.starboard', value: result?.courses.starboard ?? null},
+            {path: 'navigation.racing.layCourse.port', value: result?.courses.port ?? null},
+            {path: 'navigation.racing.layPoint', value: result
+                ? {latitude: mark.latitude, longitude: mark.longitude} : null},
         ]);
     }
 
@@ -1965,25 +2061,32 @@ module.exports = (app) => {
 
     // The current, as {set, drift, source}: set in radians true (the direction it flows
     // towards), drift in m/s. Either as the spec's environment.current object, or as the
-    // separate paths published by e.g. signalk-derived-data's set and drift. Null if unknown.
+    // separate paths published by e.g. signalk-derived-data's set and drift. A set given only
+    // in magnetic is turned to true with the variation. Null if unknown, or not updated for
+    // MAX_CURRENT_AGE_MS: the data model keeps the last value of a source that has stopped.
     function currentNow() {
         const node = app.getSelfPath('environment.current');
         const number = (v) => typeof v === 'number' && Number.isFinite(v) ? v : null;
-        let drift = null, set = null, source = null;
+        const fresh = (n) => !(Date.now() - Date.parse(n?.timestamp) > MAX_CURRENT_AGE_MS);
+        const recent = (path) => fresh(app.getSelfPath(path)) ? selfNumber(path) : null;
+        let drift = null, set = null, magnetic = null, source = null;
         if (node?.value && typeof node.value === 'object') {
-            drift = number(node.value.drift);
-            set = number(node.value.setTrue);
+            if (fresh(node)) {
+                drift = number(node.value.drift);
+                set = number(node.value.setTrue);
+                magnetic = number(node.value.setMagnetic);
+            }
             source = node.$source ?? null;
         } else {
-            drift = selfNumber('environment.current.drift');
-            set = selfNumber('environment.current.setTrue');
+            drift = recent('environment.current.drift');
+            set = recent('environment.current.setTrue');
+            magnetic = recent('environment.current.setMagnetic');
             source = app.getSelfPath('environment.current.drift')?.$source ?? null;
-            if (set === null) {
-                const magnetic = selfNumber('environment.current.setMagnetic');
-                const variation = selfNumber('navigation.magneticVariation');
-                if (magnetic !== null && variation !== null)
-                    set = magnetic + variation;
-            }
+        }
+        if (set === null && magnetic !== null) {
+            const variation = selfNumber('navigation.magneticVariation');
+            if (variation !== null)
+                set = magnetic + variation;
         }
         return drift !== null && set !== null ? {set, drift, source} : null;
     }
@@ -2278,6 +2381,7 @@ module.exports = (app) => {
             state.externalTimerCheck = null;
             state.startLine = null;
             state.polarService = null;
+            state.layDamping = null;
             state.rawPolar = null;
             setPolar(null);
         },

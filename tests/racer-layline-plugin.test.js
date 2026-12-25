@@ -1,5 +1,5 @@
 // tests/racer-layline-plugin.test.js
-/* global describe, test, expect */
+/* global describe, test, expect, jest */
 'use strict';
 
 // The plugin publishing the distance and time to the lay lines into the point being sailed to.
@@ -10,7 +10,8 @@ const BOAT = {latitude: -33.84 - 1000 / 111195, longitude: 151.25};
 
 const settle = () => new Promise(resolve => setTimeout(resolve, 5));
 
-function startPlugin({nextPoint = MARK, beatAngle = 45} = {}) {
+function startPlugin({nextPoint = MARK, beatAngle = 45, paths = {}, polar = null,
+                         options = {laylineWindDamping: 0, laylineBoatDamping: 0}} = {}) {
     const rad = (deg) => deg * Math.PI / 180;
     const selfPaths = {
         'navigation.position': {value: BOAT},
@@ -19,6 +20,7 @@ function startPlugin({nextPoint = MARK, beatAngle = 45} = {}) {
         'environment.wind.directionTrue': {value: 0},
         'performance.beatAngle': {value: rad(beatAngle)},
         'performance.gybeAngle': {value: rad(135)},
+        ...paths,
     };
     const published = {};
     const subscriptions = {};
@@ -36,6 +38,10 @@ function startPlugin({nextPoint = MARK, beatAngle = 45} = {}) {
                     subscriptions[s.path] = onDelta;
             },
         },
+        onPropertyValues: (name, callback) => {
+            callback([undefined, {setter: 'signalk-polar-management', value: polar ?? undefined}]);
+            return () => {};
+        },
         resourcesApi: {listResources: () => Promise.resolve({})},
         handleMessage: (id, delta) => {
             for (const u of delta.updates)
@@ -46,13 +52,13 @@ function startPlugin({nextPoint = MARK, beatAngle = 45} = {}) {
         },
     };
     const plugin = require('../index')(app);
-    plugin.start({startLinePort: 'startPin', startLineStb: 'startBoat', timer: 300});
+    plugin.start({startLinePort: 'startPin', startLineStb: 'startBoat', timer: 300, ...options});
     const moved = async () => {
         await settle();
         subscriptions['navigation.position']({updates: [{values: [{path: 'navigation.position', value: BOAT}]}]});
         await settle();
     };
-    return {plugin, published, moved};
+    return {plugin, published, moved, selfPaths};
 }
 
 describe('racer lay lines', () => {
@@ -73,6 +79,155 @@ describe('racer lay lines', () => {
         await moved();
         await moved();
         expect(published['navigation.racing.layline.distance']).toBeUndefined();
+        plugin.stop();
+    });
+
+    test('the lay lines allow for the current, at the polar\'s target speed', async () => {
+        // 5 m/s at any angle, with the performance factor halving it.
+        const service = {
+            apiVersion: 1, available: true,
+            activePolar: () => ({describe: () => ({available: true, id: 'p', performanceFactor: 0.5})}),
+            polar: () => ({speedAt: () => ({value: 5})}),
+        };
+        const {plugin, published, moved} = startPlugin({polar: service, paths: {
+            'environment.wind.speedTrue': {value: 6},
+            'environment.current': {value: {setTrue: Math.PI / 2, drift: 1}},
+        }});
+        await moved();
+        await moved();
+        // On port: 2.5 m/s to the north east, and 1 m/s east.
+        const side = 2.5 * Math.SQRT1_2;
+        expect(published['navigation.racing.layCourse.port']).toBeCloseTo(Math.atan2(side + 1, side), 6);
+        expect(published['navigation.racing.layCourse.starboard'])
+            .toBeCloseTo(2 * Math.PI + Math.atan2(1 - side, side), 6);
+        plugin.stop();
+    });
+
+    test('whether the mark can be laid is published', async () => {
+        const {plugin, published, moved, selfPaths} = startPlugin();
+        await moved();
+        await moved();
+        expect(published['navigation.racing.layState']).toBe('beat');
+        // The wind veers, and the mark is a reach away on port, on the other tack.
+        selfPaths['environment.wind.directionTrue'] = {value: 300 * Math.PI / 180};
+        selfPaths['navigation.courseOverGroundTrue'] = {value: 255 * Math.PI / 180};
+        await moved();
+        expect(published['navigation.racing.layState']).toBe('tackToLay');
+        selfPaths['navigation.courseOverGroundTrue'] = {value: 0};
+        await moved();
+        expect(published['navigation.racing.layState']).toBe('laying');
+        plugin.stop();
+    });
+
+    test('the lay state and courses are cleared when they can\'t be worked out', async () => {
+        const {plugin, published, moved, selfPaths} = startPlugin();
+        await moved();
+        await moved();
+        selfPaths['environment.wind.directionTrue'] = {value: null};
+        await moved();
+        expect(published['navigation.racing.layState']).toBeNull();
+        expect(published['navigation.racing.layCourse.port']).toBeNull();
+        expect(published['navigation.racing.layCourse.starboard']).toBeNull();
+        plugin.stop();
+    });
+
+    test('they are measured from the bow', async () => {
+        // The bow is 10m nearer the lay line ahead than the position is.
+        const heading = {'navigation.headingTrue': {value: 315 * Math.PI / 180}};
+        const measured = async (paths) => {
+            const {plugin, published, moved} = startPlugin({paths});
+            await moved();
+            await moved();
+            plugin.stop();
+            return published['navigation.racing.layline.distance'];
+        };
+        const fromPosition = await measured(heading);
+        const fromBow = await measured({...heading, 'design.length': {value: {overall: 20}}});
+        expect(fromPosition - fromBow).toBeCloseTo(10, 0);
+    });
+
+    // The port lay line's course over the ground, degrees, which only a current moves off 45.
+    const portCourse = async (paths) => {
+        const {plugin, published, moved} = startPlugin({paths});
+        await moved();
+        await moved();
+        plugin.stop();
+        return published['navigation.racing.layCourse.port'] * 180 / Math.PI;
+    };
+
+    test('a current with a magnetic set counts, whichever way it is published', async () => {
+        const variation = {'navigation.magneticVariation': {value: 0.2}};
+        const east = await portCourse({'environment.current': {value: {setTrue: Math.PI / 2, drift: 1}}});
+        expect(east).toBeGreaterThan(46);
+        expect(await portCourse({...variation,
+            'environment.current': {value: {setMagnetic: Math.PI / 2 - 0.2, drift: 1}}})).toBeCloseTo(east, 6);
+    });
+
+    test('a current that has stopped being updated is left out', async () => {
+        const ago = (minutes) => new Date(Date.now() - minutes * 60000).toISOString();
+        const value = {setTrue: Math.PI / 2, drift: 1};
+        expect(await portCourse({'environment.current': {value, timestamp: ago(2)}})).toBeGreaterThan(46);
+        expect(await portCourse({'environment.current': {value, timestamp: ago(30)}})).toBeCloseTo(45, 6);
+        // On separate paths, either going quiet does it.
+        const separate = (setAgo) => ({
+            'environment.current.setTrue': {value: Math.PI / 2, timestamp: ago(setAgo)},
+            'environment.current.drift': {value: 1, timestamp: ago(0)},
+        });
+        expect(await portCourse(separate(2))).toBeGreaterThan(46);
+        expect(await portCourse(separate(30))).toBeCloseTo(45, 6);
+    });
+
+    test('the point the lay lines are for is published after them', async () => {
+        const {plugin, published, moved, selfPaths} = startPlugin();
+        await moved();
+        await moved();
+        expect(published['navigation.racing.layPoint']).toEqual(MARK);
+        const paths = Object.keys(published).filter(p => p.startsWith('navigation.racing.lay'));
+        expect(paths[paths.length - 1]).toBe('navigation.racing.layPoint');
+        selfPaths['environment.wind.directionTrue'] = {value: null};
+        await moved();
+        expect(published['navigation.racing.layPoint']).toBeNull();
+        plugin.stop();
+    });
+
+    test('the wind and the boat are damped, by default and as set', async () => {
+        const later = async (options) => {
+            const clock = jest.spyOn(Date, 'now');
+            try {
+                const start = Date.parse('2026-01-01T00:00:00Z');
+                clock.mockReturnValue(start);
+                const {plugin, published, moved, selfPaths} = startPlugin({options});
+                await moved();
+                await moved();
+                selfPaths['environment.wind.directionTrue'] = {value: 0.1};
+                selfPaths['navigation.speedOverGround'] = {value: 6};
+                clock.mockReturnValue(start + 5000);
+                await moved();
+                plugin.stop();
+                return {twd: published['navigation.racing.layCourse.port'] - Math.PI / 4,
+                    sog: published['navigation.racing.layline.distance'] / published['navigation.racing.layline.time']};
+            } finally {
+                clock.mockRestore();
+            }
+        };
+        const byDefault = await later({});
+        expect(byDefault.twd).toBeCloseTo(0.1 * (1 - Math.exp(-5 / 10)), 3);
+        expect(byDefault.sog).toBeCloseTo(5 + (1 - Math.exp(-5 / 5)), 2);
+        const set = await later({laylineWindDamping: 20, laylineBoatDamping: 0});
+        expect(set.twd).toBeCloseTo(0.1 * (1 - Math.exp(-5 / 20)), 3);
+        expect(set.sog).toBeCloseTo(6, 6);
+    });
+
+    test('the time straight to the mark is published while laying it', async () => {
+        const {plugin, published, moved, selfPaths} = startPlugin({paths: {
+            'environment.wind.directionTrue': {value: Math.PI / 2}, 'navigation.courseOverGroundTrue': {value: 0}}});
+        await moved();
+        await moved();
+        expect(published['navigation.racing.layState']).toBe('laying');
+        expect(Math.abs(published['navigation.racing.layTime'] - 200)).toBeLessThan(1);
+        selfPaths['environment.wind.directionTrue'] = {value: 0};
+        await moved();
+        expect(published['navigation.racing.layTime']).toBeNull();
         plugin.stop();
     });
 });
