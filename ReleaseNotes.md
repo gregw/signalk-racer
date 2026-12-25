@@ -17,7 +17,9 @@
  + New path `navigation.racing.layState`: `beat` or `run` while the point being sailed to has to be
    tacked or gybed for, `laying` when it can be laid on this tack, `tackToLay` or `gybeToLay`
    when it can on the other, `unreachable` when the current is too strong to make it good
- + New path `navigation.racing.layTime`: the time straight to the point while `laying` it
+ + New paths `navigation.racing.timeToMark` and `navigation.racing.estimatedTimeOfArrival`: the time to
+   the point being sailed to, by the lay line while it has to be tacked or gybed for, and when
+   that is; on the LAYS page as TTM / ETA. Nothing is added for the tack itself
  + New paths `navigation.racing.layCourse.starboard` and `navigation.racing.layCourse.port`: the
    lay lines' courses over the ground, and `navigation.racing.layPoint`: the point they are for
  + The lay lines are measured from the bow, and BTW and DTW on the LAYS page with them

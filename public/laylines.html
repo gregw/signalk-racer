@@ -56,6 +56,10 @@
         <div class="stat-label">DTW</div>
         <div class="stat-value" id="dtw">--</div>
     </div>
+    <div class="stat" title="The time to the waypoint, by the lay line when it has to be tacked or gybed for, and the time of day then">
+        <div class="stat-label">TTM / ETA</div>
+        <div class="stat-value"><span id="ttm">--:--</span> <span id="eta">--:--</span></div>
+    </div>
 </div>
 <div class="stats">
     <!-- The labels and tooltips follow whether the waypoint can be laid: see readout() in layline-view.js. -->
@@ -89,9 +93,10 @@
         // As the plugin publishes them: distances m, times s.
         layline: {distance: null, time: null},
         oppositeLayline: {distance: null, time: null},
-        // Whether the waypoint can be laid, the time straight to it if so, the lay lines'
+        // The time to the waypoint, s, and of arrival; whether it can be laid, the lay lines'
         // courses over the ground, rad, and the waypoint all of these are for.
-        layState: null, layTime: null, layCourse: {starboard: null, port: null}, layPoint: null,
+        timeToMark: null, arrival: null,
+        layState: null, layCourse: {starboard: null, port: null}, layPoint: null,
     };
 
     // The track is kept in the browser, so it survives a reload of the page but only
@@ -166,7 +171,10 @@
                 : (figure.distance < 0 ? '-' : '') + RacerLaylineView.formatMetres(Math.abs(figure.distance));
             t.style.color = d.style.color = figure.distance != null && figure.distance < 0 ? 'var(--warn)' : '';
         };
-        const {first, second} = RacerLaylineView.readout(nav);
+        const {first, second, mark} = RacerLaylineView.readout(nav);
+        document.getElementById('ttm').textContent = formatTime(mark.time);
+        document.getElementById('eta').textContent = mark.arrival
+            ? new Date(mark.arrival).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit', hour12: false}) : '--:--';
         show(first, 'lay');
         show(second, 'opp');
     }
@@ -252,7 +260,8 @@
                     {path: 'navigation.racing.layline.*', policy: 'instant'},
                     {path: 'navigation.racing.oppositeLayline.*', policy: 'instant'},
                     {path: 'navigation.racing.layState', policy: 'instant'},
-                    {path: 'navigation.racing.layTime', policy: 'instant'},
+                    {path: 'navigation.racing.timeToMark', policy: 'instant'},
+                    {path: 'navigation.racing.estimatedTimeOfArrival', policy: 'instant'},
                     {path: 'navigation.racing.layCourse.*', policy: 'instant'},
                     {path: 'navigation.racing.layPoint', policy: 'instant'},
                     ...RacerDraw.CURRENT_PATHS.map(path => ({path, period: 5000})),
@@ -283,7 +292,8 @@
                     case 'navigation.racing.oppositeLayline.distance': nav.oppositeLayline.distance = value; break;
                     case 'navigation.racing.oppositeLayline.time': nav.oppositeLayline.time = value; break;
                     case 'navigation.racing.layState': nav.layState = value; break;
-                    case 'navigation.racing.layTime': nav.layTime = value; break;
+                    case 'navigation.racing.timeToMark': nav.timeToMark = value; break;
+                    case 'navigation.racing.estimatedTimeOfArrival': nav.arrival = value; break;
                     case 'navigation.racing.layPoint': nav.layPoint = value; break;
                     case 'navigation.racing.layCourse.starboard': nav.layCourse.starboard = value; break;
                     case 'navigation.racing.layCourse.port': nav.layCourse.port = value; break;

@@ -218,16 +218,18 @@ describe('racer lay lines', () => {
         expect(set.sog).toBeCloseTo(6, 6);
     });
 
-    test('the time straight to the mark is published while laying it', async () => {
-        const {plugin, published, moved, selfPaths} = startPlugin({paths: {
-            'environment.wind.directionTrue': {value: Math.PI / 2}, 'navigation.courseOverGroundTrue': {value: 0}}});
+    test('the time to the mark, and when that is', async () => {
+        const {plugin, published, moved, selfPaths} = startPlugin();
         await moved();
         await moved();
-        expect(published['navigation.racing.layState']).toBe('laying');
-        expect(Math.abs(published['navigation.racing.layTime'] - 200)).toBeLessThan(1);
-        selfPaths['environment.wind.directionTrue'] = {value: 0};
+        expect(Math.abs(published['navigation.racing.timeToMark'] - 283)).toBeLessThan(2);
+        const arrival = published['navigation.racing.estimatedTimeOfArrival'];
+        expect(arrival).toMatch(/^\d{4}-\d\d-\d\dT[\d:.]+Z$/);
+        expect(Math.abs(Date.parse(arrival) - Date.now() - 1000 * published['navigation.racing.timeToMark'])).toBeLessThan(1000);
+        selfPaths['environment.wind.directionTrue'] = {value: null};
         await moved();
-        expect(published['navigation.racing.layTime']).toBeNull();
+        expect(published['navigation.racing.timeToMark']).toBeNull();
+        expect(published['navigation.racing.estimatedTimeOfArrival']).toBeNull();
         plugin.stop();
     });
 

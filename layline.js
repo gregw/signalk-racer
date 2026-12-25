@@ -54,14 +54,16 @@ const SEARCH_STEP = 5 * Math.PI / 180;
  *   courses: {starboard: ?number, port: ?number},
  *   layline: {distance: ?number, time: ?number},
  *   oppositeLayline: {distance: ?number, time: ?number},
- *   markTime: ?number}} `leg` is 'beat' or 'run'; `tack`
+ *   timeToMark: ?number}} `leg` is 'beat' or 'run'; `tack`
  *   the one the boat is on, null when adrift with no heading to tell; `courses` the course
  *   over the ground on each tack that the lay lines run along, null when there are none.
  *   `state` is 'beat' or 'run' when the mark has to be tacked or gybed for, 'laying' when it
  *   can be laid on this tack, 'tackToLay' or 'gybeToLay' when it can on the other,
  *   'unreachable' when the current is too strong to make it good at all, and null when there
- *   is no telling. `markTime` is the time straight to the mark while 'laying' it, at the
- *   speed closing on it now, null when not closing. Null without all the inputs.
+ *   is no telling. `timeToMark` is the time to sail to the mark: on to the lay line and up it
+ *   on the other tack; straight there at the speed closing on it now while 'laying' it; or
+ *   straight there from now on the other tack, at its target speed. It counts nothing for the
+ *   tack itself. Null when not closing on it. Null without all the inputs.
  */
 function laylines({bearing, distance, cog, sog, twd, beatAngle, gybeAngle,
                       current = null, headingTrue = null, leeway = 0, speedAt = null}) {
@@ -93,11 +95,9 @@ function laylines({bearing, distance, cog, sog, twd, beatAngle, gybeAngle,
     };
     const speed = targetAt(angle) ?? waterSpeed;
 
-    const closing = sog * Math.cos(cog - bearing);
-    const markTime = (state) => state === 'laying' && closing >= MIN_SPEED ? distance / closing : null;
     const none = () => ({distance: null, time: null});
     const without = (tack, state) => ({leg, tack, state, courses: {starboard: null, port: null},
-        layline: none(), oppositeLayline: none(), markTime: markTime(state)});
+        layline: none(), oppositeLayline: none(), timeToMark: null});
 
     // The tack: starboard with the wind on the starboard side. Hardly moving through the
     // water, only the heading tells: the COG is then the current's.
@@ -122,7 +122,7 @@ function laylines({bearing, distance, cog, sog, twd, beatAngle, gybeAngle,
     const made = {starboard: madeGood('starboard', angle, speed), port: madeGood('port', angle, speed)};
 
     // Whether a tack can sail straight to the mark: at some angle from close hauled to the
-    // gybe angle, what it makes good points at the mark.
+    // gybe angle, what it makes good points at the mark. How fast it closes on it, or null.
     const lays = (side) => {
         const to = unit(bearing);
         const steps = Math.max(1, Math.ceil((gybe - beat) / SEARCH_STEP));
@@ -132,40 +132,51 @@ function laylines({bearing, distance, cog, sog, twd, beatAngle, gybeAngle,
             const v = madeGood(side, twa, targetAt(twa) ?? speed);
             const off = cross(v, to), closing = dot(v, to);
             if (Math.abs(off) < 1e-6 && closing > 0)
-                return true;
+                return closing;
             // From one side of the mark to the other since the last angle.
-            if (last && last.off * off < 0
-                && last.closing + (closing - last.closing) * last.off / (last.off - off) > 0)
-                return true;
+            if (last && last.off * off < 0) {
+                const between = last.closing + (closing - last.closing) * last.off / (last.off - off);
+                if (between > 0)
+                    return between;
+            }
             last = {off, closing};
         }
-        return false;
+        return null;
     };
 
     // The two tacks open upwind on a beat, starboard to the left, and downwind on a run. Set
     // back by more than they make good, they open the other way: there are no lay lines.
     const turn = cross(made.starboard, made.port) * (leg === 'beat' ? -1 : 1);
-    // Inside the lay lines, it takes some of both tacks to make good the mark.
-    const inside = turn > 1e-9
-        && cross(mark, made.port) * cross(made.starboard, made.port) > 0
-        && cross(made.starboard, mark) * cross(made.starboard, made.port) > 0;
-    let state = null;
+    // Inside the lay lines, it takes some of both tacks to make good the mark: so long on each,
+    // in seconds unless at rest.
+    const across = cross(made.starboard, made.port);
+    const onStarboard = cross(mark, made.port) / across, onPort = cross(made.starboard, mark) / across;
+    const inside = turn > 1e-9 && onStarboard > 0 && onPort > 0;
+    let state = null, timeToMark = null;
     if (inside) {
         state = leg;
+        timeToMark = still ? null : onStarboard + onPort;
     } else {
         const laid = {starboard: lays('starboard'), port: lays('port')};
-        if (!laid.starboard && !laid.port)
+        if (laid.starboard === null && laid.port === null)
             return without(tack, 'unreachable');
-        if (tack)
-            state = laid[tack] ? 'laying' : leg === 'beat' ? 'tackToLay' : 'gybeToLay';
+        if (tack && laid[tack] !== null) {
+            state = 'laying';
+            const closing = sog * Math.cos(cog - bearing);
+            timeToMark = closing >= MIN_SPEED ? distance / closing : null;
+        } else if (tack) {
+            state = leg === 'beat' ? 'tackToLay' : 'gybeToLay';
+            const closing = laid[tack === 'starboard' ? 'port' : 'starboard'];
+            timeToMark = !still && closing >= MIN_SPEED ? distance / closing : null;
+        }
     }
     if (turn < -1e-9)
-        return without(tack, state);
+        return {...without(tack, state), timeToMark};
 
     const direction = (v) => (Math.atan2(v.x, v.y) + 2 * Math.PI) % (2 * Math.PI);
     const courses = {starboard: direction(made.starboard), port: direction(made.port)};
     if (!tack)
-        return {...without(tack, state), courses};
+        return {...without(tack, state), courses, timeToMark};
     const thisTack = made[tack], otherTack = made[tack === 'starboard' ? 'port' : 'starboard'];
     const otherSpeed = still ? 0 : Math.hypot(otherTack.x, otherTack.y);
 
@@ -193,16 +204,22 @@ function laylines({bearing, distance, cog, sog, twd, beatAngle, gybeAngle,
     });
     // A distance along a course, so its direction has to be a unit vector.
     const ahead = (v) => times(v, 1 / Math.hypot(v.x, v.y));
+    // Sailing on, to the lay line on the other tack, from inside the lay lines.
+    const layline = result(toLay(unit(cog), ahead(otherTack), back(thisTack)), sog);
+    // The way it is being sailed, rather than at the angles it should be, once it leads to the
+    // lay line: from there up it to the mark.
+    if (inside && layline.time !== null && otherSpeed >= MIN_SPEED)
+        timeToMark = layline.time
+            + cross(unit(cog), mark) / cross(unit(cog), ahead(otherTack)) / otherSpeed;
     return {
         leg,
         tack,
         state,
         courses,
-        // Sailing on, to the lay line on the other tack, from inside the lay lines.
-        layline: result(toLay(unit(cog), ahead(otherTack), back(thisTack)), sog),
+        layline,
         // Tacking now and sailing the other tack, to the lay line on this one.
         oppositeLayline: result(toLay(ahead(otherTack), ahead(thisTack), back(otherTack)), otherSpeed),
-        markTime: markTime(state),
+        timeToMark,
     };
 }
 

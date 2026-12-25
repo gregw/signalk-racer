@@ -419,13 +419,24 @@ module.exports = (app) => {
                         }
                     },
                     {
-                        "path": "navigation.racing.layTime",
+                        "path": "navigation.racing.timeToMark",
                         "value": {
                             "type": "number",
                             "units": "s",
-                            "description": "Time straight to the point being sailed to while it can be laid on this tack, at the speed closing on it now",
-                            "displayName": "Lay time",
-                            "shortName": "LayT",
+                            "description": "Time to sail to the point being sailed to, by the lay line when it has to be tacked or gybed for",
+                            "displayName": "Time to mark",
+                            "shortName": "TTM",
+                        }
+                    },
+                    {
+                        "path": "navigation.racing.estimatedTimeOfArrival",
+                        "value": {
+                            "type": "string",
+                            "units": "RFC 3339 (UTC)",
+                            "format": "date-time",
+                            "description": "When the point being sailed to will be reached, from the time to the mark",
+                            "displayName": "Arrival at mark",
+                            "shortName": "ETA",
                         }
                     },
                     {
@@ -1965,10 +1976,11 @@ module.exports = (app) => {
 
     // The distance and time to the lay lines into the point being sailed to, from the bow, on
     // the COG and SOG now and allowing for the current (see layline.js), published on the
-    // spec's navigation.racing.layline and oppositeLayline paths. With them, whether the mark
-    // can be laid, and the course over the ground on each tack that the lay lines run along,
-    // to draw them with; and last the point they are all for, as the course can move on up to
-    // a few seconds before this follows. Cleared once when they can't be worked out.
+    // spec's navigation.racing.layline and oppositeLayline paths. With them, the time to the
+    // mark that way, whether it can be laid, and the course over the ground on each tack that
+    // the lay lines run along, to draw them with; and last the point they are all for, as the
+    // course can move on a little before this follows. Cleared once when they can't be worked
+    // out.
     // The wind, COG and SOG and current are damped for these alone: damping the distances and
     // times instead would smear them across a tack, where they rightly jump.
     function processLaylines(position) {
@@ -2016,7 +2028,9 @@ module.exports = (app) => {
             {path: 'navigation.racing.oppositeLayline.distance', value: result?.oppositeLayline.distance ?? null},
             {path: 'navigation.racing.oppositeLayline.time', value: result?.oppositeLayline.time ?? null},
             {path: 'navigation.racing.layState', value: result?.state ?? null},
-            {path: 'navigation.racing.layTime', value: result?.markTime ?? null},
+            {path: 'navigation.racing.timeToMark', value: result?.timeToMark ?? null},
+            {path: 'navigation.racing.estimatedTimeOfArrival', value: result?.timeToMark != null
+                ? new Date(Date.now() + result.timeToMark * 1000).toISOString() : null},
             {path: 'navigation.racing.layCourse.starboard', value: result?.courses.starboard ?? null},
             {path: 'navigation.racing.layCourse.port', value: result?.courses.port ?? null},
             {path: 'navigation.racing.layPoint', value: result

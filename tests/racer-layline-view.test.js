@@ -107,7 +107,7 @@ describe('the figures', () => {
 
     test('straight to the mark when laying it, and by how much it is overstood', () => {
         const {first, second} = RacerLaylineView.readout(nav({
-            layState: 'laying', layTime: 400, layline: none, oppositeLayline: {distance: -575, time: -192},
+            layState: 'laying', timeToMark: 400, layline: none, oppositeLayline: {distance: -575, time: -192},
         }));
         expect(first.label).toBe('Laying');
         expect(Math.round(first.distance / 10)).toBe(100);
@@ -117,9 +117,9 @@ describe('the figures', () => {
 
     test.each([['tackToLay', 'Tack to Lay'], ['gybeToLay', 'Gybe to Lay']])('on the wrong tack: %s', (layState, label) => {
         const {first, second} = RacerLaylineView.readout(nav({
-            layState, layline: {distance: -259, time: -52}, oppositeLayline: none,
+            layState, timeToMark: 200, layline: {distance: -259, time: -52}, oppositeLayline: none,
         }));
-        expect(first).toMatchObject({label, time: null});
+        expect(first).toMatchObject({label, time: 200});
         expect(Math.round(first.distance / 10)).toBe(100);
         expect(second).toMatchObject({label: 'Overstood', distance: 259, time: 52});
     });
@@ -128,5 +128,12 @@ describe('the figures', () => {
         const from = (boatLength) => RacerLaylineView.readout(nav({
             layState: 'laying', cog: 0, headingTrue: 0, boatLength})).first.distance;
         expect(from(null) - from(20)).toBeCloseTo(10, 1);
+    });
+
+    test('the time to the waypoint and of arrival, but not the last one\'s', () => {
+        const due = {timeToMark: 283, arrival: '2026-01-01T12:04:43.000Z'};
+        expect(RacerLaylineView.readout(nav(due)).mark).toEqual({time: 283, arrival: due.arrival});
+        expect(RacerLaylineView.readout(nav({...due, layPoint: {latitude: 0, longitude: 0}})).mark)
+            .toEqual({time: null, arrival: null});
     });
 });

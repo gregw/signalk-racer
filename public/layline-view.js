@@ -95,8 +95,8 @@
     }
 
     /**
-     * The two figures under the drawing, each a label, a time (s), a distance (m) and a
-     * tooltip. While the waypoint has to be tacked or gybed for, the lay lines as published.
+     * The figures under the drawing: two for the lay lines, each a label, a time (s), a
+     * distance (m) and a tooltip, and the time to the waypoint (s) and of arrival there. While the waypoint has to be tacked or gybed for, the lay lines as published.
      * When it can be laid there is no lay line to wait for: the way straight to it, and how
      * far beyond the lay line the boat is, which on a reach is only to be expected.
      */
@@ -107,8 +107,10 @@
         const onTack = state === 'laying';
         const toLay = {tackToLay: 'Tack to Lay', gybeToLay: 'Gybe to Lay'}[state];
         const to = toMark(nav);
+        const mark = {time: ours && nav.timeToMark || null, arrival: ours && nav.arrival || null};
         if ((!onTack && !toLay && state !== 'unreachable') || !to) {
             return {
+                mark: mark,
                 first: {label: 'Lay Line', time: lay.time, distance: lay.distance,
                     title: 'Sailing on at the COG and SOG: the time and distance to the lay line on the other tack, negative when past it'},
                 second: {label: 'Other Lay', time: other.time, distance: other.distance,
@@ -117,6 +119,7 @@
         }
         if (state === 'unreachable') {
             return {
+                mark: mark,
                 first: {label: 'Can\'t Lay', time: null, distance: to.distance,
                     title: 'The current is too strong to make good a course to the waypoint: the distance straight to it'},
                 second: {label: 'Other Lay', time: null, distance: null, title: 'There are no lay lines'},
@@ -125,11 +128,12 @@
         const past = [lay, other].find(function (l) { return l.distance < 0; }) || {};
         const size = function (v) { return RacerDraw.finite(v) ? Math.abs(v) : null; };
         return {
+            mark: mark,
             first: onTack
-                ? {label: 'Laying', time: nav.layTime, distance: to.distance,
+                ? {label: 'Laying', time: mark.time, distance: to.distance,
                     title: 'The waypoint can be laid on this tack: the time at the speed closing on it now, and the distance, straight to it'}
-                : {label: toLay, time: null, distance: to.distance,
-                    title: 'The waypoint can be laid on the other tack: the distance straight to it'},
+                : {label: toLay, time: mark.time, distance: to.distance,
+                    title: 'The waypoint can be laid on the other tack: the time and distance straight to it from here'},
             second: {label: 'Overstood', time: size(past.time), distance: size(past.distance),
                 title: 'How far beyond the lay line the boat is, back along its course. On a reach it always is'},
         };

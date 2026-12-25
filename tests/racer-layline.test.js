@@ -255,12 +255,43 @@ describe('whether the mark can be laid', () => {
         expect(run(160, 200)).toBe('gybeToLay');
     });
 
-    test('laying it, the time straight to it at the speed closing on it', () => {
-        const time = (cog) => laylines({...base, bearing: rad(60), distance: 1000, cog: rad(cog)}).markTime;
-        expect(time(60)).toBeCloseTo(200, 6);
-        expect(time(120)).toBeCloseTo(400, 6);
-        // Sailing away from it, and on the tack that does not lay it.
-        expect(time(170)).toBeNull();
-        expect(time(315)).toBeNull();
+});
+
+describe('the time to the mark', () => {
+    const time = (options) => laylines({...base, bearing: 0, distance: 1000, cog: rad(315), ...options}).timeToMark;
+
+    test('by the lay line, over both tacks', () => {
+        expect(time({})).toBeCloseTo(2 * 707.1 / 5, 1);
+        // Sailing free of the beat angle takes a longer second leg.
+        expect(time({cog: rad(300)})).toBeGreaterThan(300);
+        expect(time({bearing: Math.PI, cog: rad(225)})).toBeCloseTo(2 * 707.1 / 5, 1);
+    });
+
+    test('at each tack\'s own speed in a current', () => {
+        // 504 s on starboard and 303 s on port: see the lay lines flowing east, above.
+        const kn = 0.514444, x = -6 * Math.sin(rad(42)) + 1, y = 6 * Math.cos(rad(42));
+        expect(Math.abs(time({distance: 1852, beatAngle: rad(42), cog: Math.atan2(x, y), sog: Math.hypot(x, y) * kn,
+            current: {set: rad(90), drift: kn}, speedAt: () => 6 * kn}) - 807)).toBeLessThan(2);
+    });
+
+    test('while the course does not lead to the lay line, as in a tack, at the angles it should', () => {
+        expect(time({cog: rad(135)})).toBeCloseTo(2 * 707.1 / 5, 1);
+    });
+
+    test('straight to it when laying it, at the speed closing on it', () => {
+        expect(time({bearing: rad(60), cog: rad(60)})).toBeCloseTo(200, 6);
+        expect(time({bearing: rad(60), cog: rad(120)})).toBeCloseTo(400, 6);
+        expect(time({bearing: rad(60), cog: rad(170)})).toBeNull();
+    });
+
+    test('straight to it after tacking, when that lays it, at the target speed for the angle', () => {
+        expect(time({bearing: rad(60)})).toBeCloseTo(200, 1);
+        expect(time({bearing: rad(60), speedAt: (twa) => (twa > rad(55) ? 8 : 5)})).toBeCloseTo(125, 1);
+    });
+
+    test('none when it can not be reached, or at rest', () => {
+        expect(time({sog: 1, current: {set: Math.PI, drift: 6}, speedAt: () => 5})).toBeNull();
+        expect(time({sog: 0})).toBeNull();
+        expect(time({sog: 0, bearing: rad(60)})).toBeNull();
     });
 });
