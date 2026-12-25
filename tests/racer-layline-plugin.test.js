@@ -24,13 +24,16 @@ function startPlugin({nextPoint = MARK, beatAngle = 45, paths = {}, polar = null
     };
     const published = {};
     const subscriptions = {};
+    const course = {nextPoint};
     const app = {
         selfId: 'test',
         debug: () => {},
         error: () => {},
         setPluginStatus: () => {},
         getSelfPath: (path) => selfPaths[path],
-        getCourse: () => Promise.resolve({activeRoute: null, nextPoint: nextPoint ? {position: nextPoint} : null}),
+        getCourse: () => {
+            return Promise.resolve({activeRoute: null, nextPoint: course.nextPoint ? {position: course.nextPoint} : null});
+        },
         registerPutHandler: () => {},
         subscriptionmanager: {
             subscribe: (subscription, unsubscribes, onError, onDelta) => {
@@ -58,7 +61,7 @@ function startPlugin({nextPoint = MARK, beatAngle = 45, paths = {}, polar = null
         subscriptions['navigation.position']({updates: [{values: [{path: 'navigation.position', value: BOAT}]}]});
         await settle();
     };
-    return {plugin, published, moved, selfPaths};
+    return {plugin, published, moved, selfPaths, subscriptions, course};
 }
 
 describe('racer lay lines', () => {
@@ -231,6 +234,44 @@ describe('racer lay lines', () => {
         expect(published['navigation.racing.timeToMark']).toBeNull();
         expect(published['navigation.racing.estimatedTimeOfArrival']).toBeNull();
         plugin.stop();
+    });
+
+    describe('when the course moves on', () => {
+        const NEXT = {latitude: -33.86, longitude: 151.26};
+        // As the server's Course API sends it, and as it does for the older paths.
+        const paths = ['navigation.course.nextPoint', 'navigation.courseGreatCircle.nextPoint.position'];
+
+        test.each(paths)('the lay lines follow at once, not waiting to look or for a position: %s', async (path) => {
+            const {plugin, published, moved, subscriptions, course} = startPlugin();
+            await moved();
+            await moved();
+            expect(published['navigation.racing.layPoint']).toEqual(MARK);
+            course.nextPoint = NEXT;
+            subscriptions[path]({updates: [{values: [{path, value: null}]}]});
+            await settle();
+            expect(published['navigation.racing.layPoint']).toEqual(NEXT);
+            course.nextPoint = null;
+            subscriptions[path]({updates: [{values: [{path, value: null}]}]});
+            await settle();
+            expect(published['navigation.racing.layPoint']).toBeNull();
+            plugin.stop();
+        });
+
+        test('without word of it, they follow within a few seconds', async () => {
+            const {plugin, published, moved, course} = startPlugin();
+            await moved();
+            await moved();
+            course.nextPoint = NEXT;
+            const now = Date.now();
+            const clock = jest.spyOn(Date, 'now').mockReturnValue(now + 5001);
+            try {
+                await moved();
+                expect(published['navigation.racing.layPoint']).toEqual(NEXT);
+            } finally {
+                clock.mockRestore();
+            }
+            plugin.stop();
+        });
     });
 
     describe('leeway', () => {

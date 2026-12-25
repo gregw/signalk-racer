@@ -22,6 +22,7 @@
    that is; on the LAYS page as TTM / ETA. Nothing is added for the tack itself
  + New paths `navigation.racing.layCourse.starboard` and `navigation.racing.layCourse.port`: the
    lay lines' courses over the ground, and `navigation.racing.layPoint`: the point they are for
+ + The lay lines follow the course on to the next point at once, rather than within 5 seconds
  + The lay lines are measured from the bow, and BTW and DTW on the LAYS page with them
  + Webapp: LAYS page draws the lay lines along those courses, and when the waypoint can be laid,
    on a reach or having overstood, shows the way straight to it instead of a negative lay line

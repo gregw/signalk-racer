@@ -1898,16 +1898,21 @@ module.exports = (app) => {
         return {activeRoute: app.getSelfPath('navigation.course.activeRoute')?.value ?? null, nextPoint};
     }
 
-    // Follow the active route from the Course API, at most every few seconds, as its changes
-    // do not reach a v1 subscription on servers that keep the course only in the v2 API.
-    function checkActiveRoute() {
+    // Follow the active route and the point being sailed to from the Course API: at once when a
+    // subscription says the course has changed, and in case it doesn't, as on servers that keep
+    // the course only in the v2 API, every few seconds.
+    function checkActiveRoute(changed = false) {
         const now = Date.now();
-        if (state.activeRouteChecked && now - state.activeRouteChecked < 5000)
+        if (!changed && state.activeRouteChecked && now - state.activeRouteChecked < 5000)
             return;
         state.activeRouteChecked = now;
         currentCourse().then(({activeRoute, nextPoint}) => {
+            const last = state.nextPoint;
             state.nextPoint = Number.isFinite(nextPoint?.latitude) && Number.isFinite(nextPoint?.longitude)
                 ? nextPoint : null;
+            // The lay lines into the new point now, rather than at the next position.
+            if (last?.latitude !== state.nextPoint?.latitude || last?.longitude !== state.nextPoint?.longitude)
+                processLaylines(app.getSelfPath('navigation.position')?.value);
             const key = activeRoute
                 ? `${activeRoute.href}|${activeRoute.pointIndex}|${activeRoute.reverse}`
                 : null;
@@ -2363,6 +2368,24 @@ module.exports = (app) => {
                     });
                     processWind(twd);
                 }
+            );
+
+            // Subscribe to the point being sailed to, wherever the server publishes it. Only for
+            // word that it has changed: the Course API is asked what to.
+            app.subscriptionmanager.subscribe(
+                {
+                    context: 'vessels.' + app.selfId,
+                    subscribe: [
+                        'navigation.course.nextPoint',
+                        'navigation.courseGreatCircle.nextPoint.position',
+                        'navigation.courseRhumbline.nextPoint.position',
+                    ].map(path => ({path, policy: 'instant'}))
+                },
+                unsubscribes,
+                (subscriptionError) => {
+                    app.error('Error:' + subscriptionError)
+                },
+                () => checkActiveRoute(true)
             );
 
             // Subscribe to Active route.
