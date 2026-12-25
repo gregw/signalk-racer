@@ -166,6 +166,12 @@ describe('racer lay lines', () => {
             'environment.current': {value: {setMagnetic: Math.PI / 2 - 0.2, drift: 1}}})).toBeCloseTo(east, 6);
     });
 
+    test('the current is left out when it is switched off', async () => {
+        const current = {'environment.current': {value: {setTrue: Math.PI / 2, drift: 1}}};
+        expect(await portCourse(current, {laylineCurrent: true})).toBeGreaterThan(46);
+        expect(await portCourse(current, {laylineCurrent: false})).toBeCloseTo(45, 6);
+    });
+
     test('a current that has stopped being updated is left out', async () => {
         const ago = (minutes) => new Date(Date.now() - minutes * 60000).toISOString();
         const value = {setTrue: Math.PI / 2, drift: 1};

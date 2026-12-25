@@ -1,7 +1,8 @@
 ## Unreleased
  + Lay lines allow for the current, when `environment.current` is published: they run along the
    course over the ground on each tack, at the polar's target speed (or, without a polar, the
-   speed through the water now). A current not updated for 10 minutes is ignored
+   speed through the water now). A current not updated for 10 minutes is ignored. The new setting
+   `laylineCurrent` (on by default) leaves it out, e.g. when the log is not calibrated
  + With a polar, the time to the opposite lay line is at the target speed rather than the SOG now
  + A current with only a magnetic set is used, with `navigation.magneticVariation`, however it is
    published

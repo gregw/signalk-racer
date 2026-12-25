@@ -137,6 +137,11 @@ module.exports = (app) => {
                 title: 'Damping of the COG and SOG for the lay lines into the waypoint, in seconds, 0 for none. It starts afresh on a tack, a gybe or a turn',
                 default: 5
             },
+            laylineCurrent: {
+                type: 'boolean',
+                title: 'Allow for the current in the lay lines into the waypoint, when it is published on environment.current. A current worked out from the speed through the water is only as good as the log: 5% out looks like 0.3 knots of current at 6 knots',
+                default: true
+            },
             laylinePublishedLeeway: {
                 type: 'boolean',
                 title: 'Open the lay lines into the waypoint by the leeway, as published on performance.leeway or navigation.leewayAngle. Leave off when the true wind angle and the tack angle have the leeway in them already',
@@ -2005,7 +2010,7 @@ module.exports = (app) => {
             sog: selfNumber('navigation.speedOverGround'),
             headingTrue: selfNumber('navigation.headingTrue'),
             twd: selfNumber('environment.wind.directionTrue'),
-            current: currentWithoutLeeway(leeway
+            current: state.options?.laylineCurrent === false ? null : currentWithoutLeeway(leeway
                 ?? setLeeway(selfNumber('navigation.headingTrue'), selfNumber('environment.wind.directionTrue'))),
             leeway,
         }, {wind: damping('laylineWindDamping', 10), boat: damping('laylineBoatDamping', 5)}, Date.now());
