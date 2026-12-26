@@ -1,3 +1,8 @@
+## Unreleased
+ + Webapp: with security on, the COURSE and VMG pages, and the settings and polar angles the other
+   pages use, no longer need an admin login: read access is enough, without logging in where the
+   server allows that. Needs Signal K server 2.31 or later; changing anything still needs write access
+
 ## 2.1.0 External start timer
  + An external start timer: racer follows another plugin's `navigation.racing.startTime`,
    `timeToStart` and `status` (or `raceStatus`) as its own: a Garmin race timer through

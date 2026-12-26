@@ -2289,9 +2289,14 @@ module.exports = (app) => {
         // GET /plugins/signalk-racer/vmg: everything behind the best VMGs, for the
         // webapp's VMG detail page.
         registerWithRouter: (router) => {
+            // These only read, so whoever may read the server's data may use them. The server
+            // keeps a plugin's routes for admins otherwise, once security is on, as those
+            // before 2.31, without access(), always do.
+            const readers = router.access?.('readonly') ?? router;
+
             // GET /plugins/signalk-racer/course[?route=<id>]: a row for every point of the
             // active route, or of the route given, for the webapp's course review page.
-            router.get('/course', async (req, res) => {
+            readers.get('/course', async (req, res) => {
                 try {
                     const activeRoute = await currentActiveRoute();
                     const activeId = activeRoute?.href ? activeRoute.href.split('/').pop() : null;
@@ -2360,7 +2365,7 @@ module.exports = (app) => {
 
             // The tack and gybe angles to draw lay lines with, radians: as published, else the
             // active polar's best VMG angles in the live wind, else 45° and 135°.
-            router.get('/angles', (req, res) => {
+            readers.get('/angles', (req, res) => {
                 const polar = activePolar();
                 const tws = selfNumber('environment.wind.speedTrue');
                 const angles = tackAngles({
@@ -2378,14 +2383,14 @@ module.exports = (app) => {
             });
 
             // Display settings for the webapp, and for any other client drawing the line.
-            router.get('/settings', (req, res) => {
+            readers.get('/settings', (req, res) => {
                 res.json({
                     showLaylines: state.options?.showLaylines !== false,
                     startVmgZoneAngle: startVmgZoneAngle(),
                 });
             });
 
-            router.get('/vmg', (req, res) => {
+            readers.get('/vmg', (req, res) => {
                 const inputs = state.lastVmgInputs;
                 const inPlay = !!state.startLine && state.distanceToLine != null;
                 const detail = getVmgDetail(inputs?.cog, inputs?.sog, inputs?.lineBearing);
