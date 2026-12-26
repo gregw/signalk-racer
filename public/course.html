@@ -199,6 +199,8 @@
     const ANGLES = ['twd', 'set'];
 
     const deg = (v) => v == null ? '--' : String(Math.round((v % 360 + 360) % 360)).padStart(3, '0') + '°';
+    // Names come from waypoints and routes, which may be anyone's: never as HTML.
+    const esc = (text) => String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
     const rad2deg = (v) => v == null ? null : v * 180 / Math.PI;
     const dist = (m) => m == null ? '--' : m < NM ? Math.round(m) + ' m' : (m / NM).toFixed(2) + ' nm';
     // Distances in the table are always in nm, with the unit in the header, to keep it narrow.
@@ -672,7 +674,7 @@
             tbody.innerHTML = route.rows.map(r => `
                 <tr class="${r.status ?? ''}${fromBoat(r) ? ' from-boat' : ''}${next && r.index === next.index + 1 ? ' after' : ''}">
                     <td class="l c0">${r.index + 1}</td>
-                    <td class="l name c1">${r.name ?? '<span class="dim">unnamed</span>'}${r.moved != null ? `<span class="moved">waypoint moved ${dist(r.moved)}<a href="#" onclick="updateMoved(${r.index}); return false;" title="Move this point of the route to where its waypoint is now">update</a>${movedCount > 1 ? `<a href="#" onclick="updateMoved(null); return false;" title="Move every moved point of the route to where its waypoint is now">all</a>` : ''}</span>` : ''}</td>
+                    <td class="l name c1">${r.name != null ? esc(r.name) : '<span class="dim">unnamed</span>'}${r.moved != null ? `<span class="moved">waypoint moved ${dist(r.moved)}<a href="#" onclick="updateMoved(${r.index}); return false;" title="Move this point of the route to where its waypoint is now">update</a>${movedCount > 1 ? `<a href="#" onclick="updateMoved(null); return false;" title="Move every moved point of the route to where its waypoint is now">all</a>` : ''}</span>` : ''}</td>
                     <td class="leg">${deg(fromBoat(r) ? r.btw : r.legHeading)}</td>
                     <td class="leg">${nm(fromBoat(r) ? r.dtw : r.legLength)}</td>
                     ${twaCells(r)}

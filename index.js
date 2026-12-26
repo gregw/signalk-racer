@@ -25,6 +25,9 @@ module.exports = (app) => {
     // The beam as a fraction of the length, when design.beam is not known: the same
     // proportion the webapp draws the hull with.
     const HULL_BEAM_RATIO = 0.36;
+    // How often the waypoints are looked through for a line while there is none, as the boat
+    // moves. A change to a waypoint has them looked through at once.
+    const FIND_LINE_MS = 10000;
     const racerSchema = {
         title: 'Signalk Racer Configuration',
         type: 'object',
@@ -577,6 +580,27 @@ module.exports = (app) => {
         state.vmgLine = {port: startLine.port, stb: startLine.stb};
     }
 
+    // Start again from the waypoints: for another line, or for none.
+    function forgetLineEnds() {
+        // Ends set here since their waypoints last changed, which stand in for them: the
+        // waypoints are not always updated, or can't always be.
+        state.placedEnds = {port: null, stb: null};
+        // Where each end's waypoint was when last looked at (null for no such waypoint), to
+        // tell a change to it from one to any other; undefined until it has been.
+        state.waypointEnds = {};
+    }
+
+    // Where an end of the line is, given where its waypoint is now, if anywhere: where it was
+    // set, until its waypoint changes.
+    function lineEnd(end, waypoint) {
+        const before = state.waypointEnds[end];
+        const same = samePosition(before, waypoint) || (!before && !waypoint);
+        if (before !== undefined && !same)
+            state.placedEnds[end] = null;
+        state.waypointEnds[end] = waypoint;
+        return state.placedEnds[end] ?? waypoint;
+    }
+
     function waypointToPosition(waypoint) {
         if (
             waypoint &&
@@ -860,10 +884,10 @@ module.exports = (app) => {
             let waypointId = startLine ? startLine[end + 'Id'] : null;
             app.debug(`waypointId: ${waypointId}`);
 
+            const waypoints = await app.resourcesApi.listResources('waypoints', {});
             // If we have not cached the Id of the line end, then
             if (!waypointId) {
                 // Get the ID of the last existing waypoint with the given name.
-                const waypoints = await app.resourcesApi.listResources('waypoints', {});
                 for (const [id, resource] of Object.entries(waypoints)) {
                     if (resource.name === waypointName) {
                         waypointId = id;
@@ -875,17 +899,22 @@ module.exports = (app) => {
 
             app.debug(`Startline waypoint to set ${end}(${waypointName}/${waypointId}): ${JSON.stringify(position)}`);
 
+            // The waypoint moved, with everything else it has: its description, icon and so
+            // on. The timestamp and source are the server's own, of the change before.
+            const {timestamp, $source, ...existing} = waypoints[waypointId] ?? {};
             const waypoint = {
+                type: end === 'port' ? 'start-pin' : 'start-boat',
+                ...existing,
                 name: waypointName,
                 feature: {
+                    properties: {},
+                    ...existing.feature,
                     type: 'Feature',
                     geometry: {
                         type: 'Point',
                         coordinates: [position.longitude, position.latitude]
                     },
-                    properties: {}
                 },
-                type: end === 'port' ? 'start-pin' : 'start-boat',
                 position: {
                     latitude: position.latitude,
                     longitude: position.longitude
@@ -896,9 +925,13 @@ module.exports = (app) => {
 
             if (!waypointId && startLineOptions.createStartLineWaypoint)
                 waypointId = uuidv4();
-            if (waypointId)
+            if (waypointId) {
                 await app.resourcesApi.setResource('waypoints', waypointId, waypoint);
-            else
+                // The waypoint is where the end is now, so it is followed again.
+                state.waypointEnds[end] = {latitude: position.latitude, longitude: position.longitude};
+                if (samePosition(state.placedEnds[end], position))
+                    state.placedEnds[end] = null;
+            } else
                 app.debug('startline waypoint not created');
         } catch (err) {
             app.error(`Failed to set startline waypoint: ${err}`);
@@ -975,6 +1008,7 @@ module.exports = (app) => {
                 ]);
             }
 
+            state.placedEnds[end] = position;
             // Set/create the waypoint if we are configured to do so
             await setEndWaypoint(end, position, startLine, updateWaypoint);
 
@@ -1011,6 +1045,7 @@ module.exports = (app) => {
                 state.lineActive = true;
                 state.startLineName = name;
                 state.startLine = null;
+                forgetLineEnds();
                 findLineAndThenProcess(null, true);
             }
             publishLineList();
@@ -1099,6 +1134,7 @@ module.exports = (app) => {
                 {path: 'navigation.racing.startLineBearing', value: toRadians(swapped.bearing)},
             ]);
 
+            state.placedEnds = {port: swapped.port, stb: swapped.stb};
             await setEndWaypoint('port', swapped.port, swapped);
             await setEndWaypoint('stb', swapped.stb, swapped);
 
@@ -1416,6 +1452,7 @@ module.exports = (app) => {
         app.debug('deactivateLine');
         state.lineActive = false;
         state.startLine = null;
+        forgetLineEnds();
         sendDeltas([
             {path: 'navigation.racing.startLinePort', value: null},
             {path: 'navigation.racing.startLineStb', value: null},
@@ -1429,6 +1466,11 @@ module.exports = (app) => {
         if (!state.lineActive)
             return;
         if (!state.startLine || alwaysFindLine) {
+            const now = Date.now();
+            // Whichever way, so that a clock set back does not stop it.
+            if (!alwaysFindLine && Math.abs(now - state.lineLookedFor) < FIND_LINE_MS)
+                return;
+            state.lineLookedFor = now;
             app.resourcesApi.listResources(
                 'waypoints',
                 {}
@@ -1436,7 +1478,6 @@ module.exports = (app) => {
                 // Deactivated while the waypoints were being listed.
                 if (!state.lineActive)
                     return;
-                state.wayPointsScanned = true;
 
                 const startLine = {
                     stb: null,
@@ -1464,6 +1505,9 @@ module.exports = (app) => {
                     }
                 }
 
+                startLine.port = lineEnd('port', startLine.port);
+                startLine.stb = lineEnd('stb', startLine.stb);
+
                 let deltas;
                 if (startLine.port && startLine.stb) {
                     startLine.length = geolib.getPreciseDistance(startLine.port, startLine.stb, 0.1);
@@ -1482,8 +1526,9 @@ module.exports = (app) => {
                     app.debug(`STARTLINE: undefined`);
                     state.startLine = null;
                     deltas = [
-                        {path: 'navigation.racing.startLinePort', value: null},
-                        {path: 'navigation.racing.startLineStb', value: null},
+                        // An end that has been set waits for the other.
+                        {path: 'navigation.racing.startLinePort', value: state.placedEnds.port},
+                        {path: 'navigation.racing.startLineStb', value: state.placedEnds.stb},
                         {path: 'navigation.racing.startLineLength', value: null},
                         {path: 'navigation.racing.startLineBearing', value: null},
                     ];
@@ -1666,7 +1711,8 @@ module.exports = (app) => {
 
         let nextTwa = null;
         const activeRoute = state.activeRoute;
-        if (activeRoute && activeRoute.nextLegHeading) {
+        // Due north is 0, so test for a number here too.
+        if (Number.isFinite(activeRoute?.nextLegHeading)) {
             nextTwa = (540 + toDegrees(twd) - activeRoute.nextLegHeading) % 360 - 180;
             app.debug(`nextTwa: ${nextTwa}`);
         }
@@ -1686,10 +1732,13 @@ module.exports = (app) => {
 
     function processRoute(activeRoute) {
         if (activeRoute) {
+            // At once, so the leg before is not used while the route is looked up, nor at the
+            // last point, which has no next leg.
+            state.activeRoute = activeRoute;
+            activeRoute.nextLegHeading = null;
             // e.g. {"href":"/resources/routes/a12eefe7-8fd3-49f7-81af-ce1f3440d3ff","name":"Course 1","reverse":false,"pointIndex":1,"pointTotal":5}
             const nextPointIndex = activeRoute.pointIndex + 1;
             if (nextPointIndex < 0 || nextPointIndex === activeRoute.pointTotal) {
-              activeRoute.nextLegHeading = null;
               sendDeltas([
                 {path: 'navigation.racing.nextLegHeading', value: null},
                 {path: 'navigation.racing.nextLegLength', value: null},
@@ -1703,6 +1752,9 @@ module.exports = (app) => {
             app.debug('processRoute:' + routeId);
             app.resourcesApi.getResource('routes', routeId).then(route => {
                 app.debug('found active route:', JSON.stringify(route));
+                // The course has moved on while the route was being looked up.
+                if (state.activeRoute !== activeRoute)
+                    return;
                 // e.g. {
                 // name:"Course 1",
                 // description:"Test race course",
@@ -1740,7 +1792,6 @@ module.exports = (app) => {
                 app.debug(`nextLegHeading: ${nextLegHeading}, nextLegLength: ${nextLegLength}`);
 
                 activeRoute.nextLegHeading = nextLegHeading;
-                state.activeRoute = activeRoute;
                 sendDeltas([
                     {path: 'navigation.racing.nextLegHeading', value: toRadians(nextLegHeading)},
                     {path: 'navigation.racing.nextLegLength', value: nextLegLength},
@@ -2021,9 +2072,9 @@ module.exports = (app) => {
             state.options = options;
             discoverPolars();
             state.lineActive = true;
+            forgetLineEnds();
             state.activeRouteChecked = 0;
             state.activeRouteKey = undefined;
-            state.wayPointsScanned = false;
             state.timeToStart = options.timer;
             state.startLine = getStartLine();
             publishLineList();
@@ -2149,7 +2200,6 @@ module.exports = (app) => {
                             app.debug("DELTA WAYPOINT: " + v.path + ' = ' + JSON.stringify(v.value))
                         })
                     });
-                    state.wayPointsScanned = false;
                     findLineAndThenProcess(undefined, true);
                 }
             )

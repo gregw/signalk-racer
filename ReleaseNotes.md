@@ -1,3 +1,15 @@
+## Unreleased
+ + Fixed: a waypoint's name is shown as it is written on the COURSE page, never run as part of the page
+ + Fixed: setting an end of the line, or swapping them, wiped its waypoint's description and
+   properties: only its position is changed now
+ + Fixed: with `updateStartLineWaypoint` off, or where the waypoints can't be written, an end that had
+   been set went back to its waypoint when any waypoint changed. It stays where it was set until
+   its own waypoint changes, or the line is selected again
+ + Fixed: the next leg's TWA came back, as the leg before's, when sailing to the last point of the
+   course, and was missing for a next leg due north
+ + Without a start line, the waypoints are looked through for one when one of them changes, or every
+   10 seconds, rather than at every position
+
 ## 2.1.0 External start timer
  + An external start timer: racer follows another plugin's `navigation.racing.startTime`,
    `timeToStart` and `status` (or `raceStatus`) as its own: a Garmin race timer through
