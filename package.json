@@ -11,6 +11,7 @@
     "racer.js",
     "course.js",
     "layline.js",
+    "damping.js",
     "timer.js",
     "openapi.json",
     "public/",

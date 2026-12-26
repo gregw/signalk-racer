@@ -89,6 +89,7 @@ The details are in the [wiki](https://github.com/gregw/signalk-racer/wiki):
 - [Start VMG](https://github.com/gregw/signalk-racer/wiki/Start-VMG): how the best and effective VMGs are worked out, with and without polars
 - [The hull](https://github.com/gregw/signalk-racer/wiki/Bow-position): the bow and stern corners about the CCRP
 - [Webapp](https://github.com/gregw/signalk-racer/wiki/Webapp) start line visualisation and VMG detail page
+- [Laylines](https://github.com/gregw/signalk-racer/wiki/Laylines): the distance and time to them, and the LAYS page
 - [Skip Widgets](https://github.com/gregw/signalk-racer/wiki/Skip-Widgets)
 - [API](https://github.com/gregw/signalk-racer/wiki/API) for setting the line, timer and VMGs
 - [Development](https://github.com/gregw/signalk-racer/wiki/Development) and [Releasing](https://github.com/gregw/signalk-racer/wiki/Releasing)
@@ -99,7 +100,8 @@ Changes in each release are in [ReleaseNotes.md](ReleaseNotes.md).
 
 ## 🧪 Future Plans
 
-- **Laylines** and distance/time to them
+- **Laylines** for the points after the next one, drawn on the whole course
+- Allow for the turn (tack or gybe) in the distance and time to a layline
 
 ---
 
